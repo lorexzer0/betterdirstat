@@ -18,8 +18,7 @@
 
 pub mod layout;
 
-use bds_types::{FileFlags, FileNode, NodeId, ScanResult};
-use bds_walk::{NO_PARENT, RawEntry, WalkOutput};
+use bds_types::{FileFlags, FileNode, NO_PARENT, NodeId, RawEntry, RawScan, ScanResult};
 use std::path::{Path, PathBuf};
 
 // Win32 attribute bits we map. Mirrored from `bds-walk` (deliberately
@@ -33,20 +32,18 @@ const FILE_ATTRIBUTE_SPARSE_FILE: u32 = 0x0000_0200;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 const FILE_ATTRIBUTE_COMPRESSED: u32 = 0x0000_0800;
 
-/// Build a [`ScanResult`] from a walker [`WalkOutput`].
+/// Build a [`ScanResult`] from a raw scan.
 ///
 /// `is_protected` is invoked per-node only when its parent is not
 /// already protected (inheritance does the rest). The closure receives
 /// the full absolute path of the candidate node.
-pub fn build(
-    walk: WalkOutput,
-    mut is_protected: impl FnMut(&Path) -> bool,
-) -> ScanResult {
-    let WalkOutput {
+pub fn build(scan: RawScan, mut is_protected: impl FnMut(&Path) -> bool) -> ScanResult {
+    let RawScan {
         entries,
         root_path,
         errors,
-    } = walk;
+        backend: _,
+    } = scan;
 
     let n = entries.len();
     let mut nodes: Vec<FileNode> = Vec::with_capacity(n);
@@ -179,20 +176,20 @@ fn reconstruct_path_into(nodes: &[FileNode], id: NodeId, root: &Path, out: &mut 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bds_walk::RawEntry;
+    use bds_types::ScannerBackend;
 
     fn no_protect(_: &Path) -> bool {
         false
     }
 
-    fn make_walk_output() -> WalkOutput {
+    fn make_walk_output() -> RawScan {
         // Layout:
         //   0 root  (C:\test)         dir, 0 bytes
         //   1   a.txt                 file, 10
         //   2   sub                   dir, 0
         //   3     b.txt               file, 30
         //   4     c.txt               file, 5
-        WalkOutput {
+        RawScan {
             entries: vec![
                 RawEntry {
                     parent: NO_PARENT,
@@ -237,6 +234,7 @@ mod tests {
             ],
             root_path: PathBuf::from(r"C:\test"),
             errors: 0,
+            backend: ScannerBackend::Walker,
         }
     }
 

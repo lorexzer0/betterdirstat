@@ -107,6 +107,56 @@ impl FileNode {
     }
 }
 
+/// Sentinel for "no parent" in [`RawEntry::parent`].
+pub const NO_PARENT: u32 = u32::MAX;
+
+/// Raw, un-aggregated entry produced by a scanner. The walker and the
+/// MFT scanner both emit these; `bds-tree::build` turns them into the
+/// sibling-list `FileNode` arena.
+///
+/// All scanners must emit entries in **parent-before-child** order, so
+/// that `entries[parent_idx]` is already in the arena by the time a
+/// child is appended.
+#[derive(Debug, Clone)]
+pub struct RawEntry {
+    /// Index into the same arena. `NO_PARENT` for the root.
+    pub parent: u32,
+    /// Filename only (the root entry stores its full canonical path here
+    /// so consumers can recover it without separate plumbing).
+    pub name: String,
+    /// Logical size in bytes. 0 for directories — aggregation happens
+    /// later in `bds-tree`.
+    pub size: u64,
+    /// On-disk allocated size. Walker fallback uses logical size here;
+    /// the MFT scanner fills in cluster-rounded allocation.
+    pub allocated: u64,
+    /// Win32 file attributes (bitmask of `FILE_ATTRIBUTE_*`).
+    pub attrs: u32,
+    /// Last-write time as Windows FILETIME (100ns since 1601-01-01 UTC).
+    pub mtime_filetime: u64,
+}
+
+/// Output of a scan before tree-building.
+#[derive(Debug)]
+pub struct RawScan {
+    /// Flat arena. `entries[0]` is always the root.
+    pub entries: Vec<RawEntry>,
+    /// Canonicalized scan root.
+    pub root_path: PathBuf,
+    /// Count of directories/files we couldn't enumerate.
+    pub errors: u64,
+    /// Which scanner backend produced this.
+    pub backend: ScannerBackend,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScannerBackend {
+    /// `FindFirstFileExW`-based walker. Works on any volume / filesystem.
+    Walker,
+    /// Direct MFT parsing. NTFS only, requires admin.
+    Mft,
+}
+
 /// Streamed during a scan. Consumers use this for progress UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanProgress {

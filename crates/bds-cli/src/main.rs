@@ -12,10 +12,10 @@
 
 use anyhow::Result;
 use bds_bloat::{BloatReport, detect};
-use bds_scan::scan;
+use bds_scan::{BackendChoice, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{FileNode, NodeId, ScanResult};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use humansize::{BINARY, format_size};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -23,8 +23,31 @@ use std::time::Instant;
 #[derive(Parser, Debug)]
 #[command(name = "bds", version, about = "BetterDirStat — fast, safe disk-usage scanner")]
 struct Cli {
+    /// Force a scanner backend. Default `auto` uses MFT on NTFS volume
+    /// roots when elevated, else the walker.
+    #[arg(long, value_enum, default_value_t = BackendArg::Auto, global = true)]
+    backend: BackendArg,
+
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+#[derive(ValueEnum, Debug, Clone, Copy, Default)]
+enum BackendArg {
+    #[default]
+    Auto,
+    Walker,
+    Mft,
+}
+
+impl From<BackendArg> for BackendChoice {
+    fn from(a: BackendArg) -> Self {
+        match a {
+            BackendArg::Auto => Self::Auto,
+            BackendArg::Walker => Self::ForceWalker,
+            BackendArg::Mft => Self::ForceMft,
+        }
+    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -64,25 +87,31 @@ enum Cmd {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    let backend = cli.backend.into();
     match cli.cmd {
         Cmd::Scan {
             path,
             top,
             top_files,
-        } => cmd_scan(&path, top, top_files),
-        Cmd::Bloat { path, per_category } => cmd_bloat(&path, per_category),
+        } => cmd_scan(&path, backend, top, top_files),
+        Cmd::Bloat { path, per_category } => cmd_bloat(&path, backend, per_category),
         Cmd::Treemap {
             path,
             width,
             height,
             max_depth,
             json,
-        } => cmd_treemap(&path, width, height, max_depth, json),
+        } => cmd_treemap(&path, backend, width, height, max_depth, json),
     }
 }
 
-fn cmd_scan(path: &std::path::Path, top: usize, top_files: usize) -> Result<()> {
-    let result = run_scan(path)?;
+fn cmd_scan(
+    path: &std::path::Path,
+    backend: BackendChoice,
+    top: usize,
+    top_files: usize,
+) -> Result<()> {
+    let result = run_scan(path, backend)?;
 
     let total_dirs = result.nodes.iter().filter(|n| n.is_dir()).count();
     let total_files = result.nodes.len() - total_dirs;
@@ -96,8 +125,12 @@ fn cmd_scan(path: &std::path::Path, top: usize, top_files: usize) -> Result<()> 
     Ok(())
 }
 
-fn cmd_bloat(path: &std::path::Path, per_category: usize) -> Result<()> {
-    let result = run_scan(path)?;
+fn cmd_bloat(
+    path: &std::path::Path,
+    backend: BackendChoice,
+    per_category: usize,
+) -> Result<()> {
+    let result = run_scan(path, backend)?;
     let report = detect(&result);
     print_bloat_report(&result, &report, per_category);
     Ok(())
@@ -105,12 +138,13 @@ fn cmd_bloat(path: &std::path::Path, per_category: usize) -> Result<()> {
 
 fn cmd_treemap(
     path: &std::path::Path,
+    backend: BackendChoice,
     width: f32,
     height: f32,
     max_depth: u32,
     json: bool,
 ) -> Result<()> {
-    let result = run_scan(path)?;
+    let result = run_scan(path, backend)?;
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -131,12 +165,17 @@ fn cmd_treemap(
     Ok(())
 }
 
-fn run_scan(path: &std::path::Path) -> Result<ScanResult> {
+fn run_scan(path: &std::path::Path, backend: BackendChoice) -> Result<ScanResult> {
     eprintln!("scanning {} ...", path.display());
     let started = Instant::now();
-    let result = scan(path)?;
+    let result = scan_with(path, &ProtectedPolicy::detect(), ScanOptions { backend })?;
     let elapsed = started.elapsed();
-    eprintln!("scanned in {elapsed:.2?}");
+    let badge = match backend {
+        BackendChoice::Auto => "auto",
+        BackendChoice::ForceWalker => "walker (forced)",
+        BackendChoice::ForceMft => "mft (forced)",
+    };
+    eprintln!("scanned in {elapsed:.2?} [{badge}]");
     Ok(result)
 }
 

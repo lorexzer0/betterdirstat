@@ -17,7 +17,7 @@
 
 #![allow(clippy::cast_possible_truncation)] // u32 indices are intentional
 
-use bds_types::ScanError;
+use bds_types::{NO_PARENT, RawEntry, RawScan, ScanError, ScannerBackend};
 use parking_lot::Mutex;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -29,48 +29,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 
-/// Sentinel for "no parent" in [`RawEntry::parent`].
-pub const NO_PARENT: u32 = u32::MAX;
-
-/// Raw, un-aggregated entry. The walker produces these; `bds-tree`
-/// turns them into the sibling-list `FileNode` arena.
-#[derive(Debug, Clone)]
-pub struct RawEntry {
-    /// Index into the same arena. `NO_PARENT` for the root.
-    pub parent: u32,
-    /// Filename only (the root entry stores its full canonical path here
-    /// so consumers can recover it without separate plumbing).
-    pub name: String,
-    /// Logical size in bytes. 0 for directories — aggregation happens
-    /// later in `bds-tree`.
-    pub size: u64,
-    /// On-disk size. For M1 this equals `size`; the MFT scanner in M3
-    /// will fill this with the real cluster-rounded allocation.
-    pub allocated: u64,
-    /// Win32 file attributes (bitmask of `FILE_ATTRIBUTE_*`).
-    pub attrs: u32,
-    /// Last-write time as Windows FILETIME (100ns since 1601-01-01 UTC).
-    pub mtime_filetime: u64,
-}
-
-#[derive(Debug)]
-pub struct WalkOutput {
-    /// Flat arena. `entries[0]` is always the root.
-    pub entries: Vec<RawEntry>,
-    /// Canonicalized scan root.
-    pub root_path: PathBuf,
-    /// Count of directories/files we couldn't enumerate (permissions,
-    /// transient I/O, etc.). The scan still succeeds.
-    pub errors: u64,
-}
-
 struct State {
     entries: Mutex<Vec<RawEntry>>,
     errors: AtomicU64,
 }
 
 /// Walk `root` recursively. Returns flat entries with parent indices.
-pub fn walk(root: &Path) -> Result<WalkOutput, ScanError> {
+pub fn walk(root: &Path) -> Result<RawScan, ScanError> {
     let canonical = canonicalize(root)?;
     let meta = std::fs::metadata(&canonical).map_err(ScanError::Io)?;
     if !meta.is_dir() {
@@ -108,10 +73,11 @@ pub fn walk(root: &Path) -> Result<WalkOutput, ScanError> {
     let state = Arc::try_unwrap(state)
         .unwrap_or_else(|_| unreachable!("rayon scope drops all worker references"));
 
-    Ok(WalkOutput {
+    Ok(RawScan {
         entries: state.entries.into_inner(),
         root_path: display_root,
         errors: state.errors.into_inner(),
+        backend: ScannerBackend::Walker,
     })
 }
 

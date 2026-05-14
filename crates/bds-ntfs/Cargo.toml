@@ -1,0 +1,49 @@
+[package]
+name = "bds-ntfs"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Direct NTFS MFT scanner for BetterDirStat — the only crate that contains unsafe code."
+
+# IMPORTANT: this crate intentionally does NOT inherit the workspace
+# lint set, because the workspace forbids unsafe code. All other
+# crates inherit and stay unsafe-free. The unsafe surface here is
+# tightly scoped to `src/ffi.rs` (~150 LOC budget).
+[lints.rust]
+unsafe_code = "allow"
+# We keep several public struct fields and constants that aren't yet
+# read by the scanner (e.g. mft_mirror_start_lcn, hard_link_count) —
+# documenting what NTFS actually exposes is worth more than a clean
+# dead-code report.
+dead_code = "allow"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+needless_pass_by_value = "allow"
+borrow_as_ptr = "allow"
+ref_as_ptr = "allow"
+
+[dependencies]
+bds-types.workspace = true
+thiserror.workspace = true
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_SystemServices",
+]

@@ -6,6 +6,7 @@ members = [
     "crates/bds-tree",
     "crates/bds-scan",
     "crates/bds-bloat",
+    "crates/bds-ntfs",
     "crates/bds-cli",
     "src-tauri",
 ]
@@ -34,6 +35,7 @@ bds-walk = { path = "crates/bds-walk" }
 bds-tree = { path = "crates/bds-tree" }
 bds-scan = { path = "crates/bds-scan" }
 bds-bloat = { path = "crates/bds-bloat" }
+bds-ntfs = { path = "crates/bds-ntfs" }
 
 bitflags = { version = "2.6", features = ["serde"] }
 rayon = "1.10"

@@ -13,4 +13,5 @@ workspace = true
 bds-types.workspace = true
 bds-walk.workspace = true
 bds-tree.workspace = true
+bds-ntfs.workspace = true
 thiserror.workspace = true

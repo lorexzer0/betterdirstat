@@ -168,9 +168,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bds-ntfs"
+version = "0.1.0"
+dependencies = [
+ "bds-types",
+ "thiserror 2.0.18",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "bds-scan"
 version = "0.1.0"
 dependencies = [
+ "bds-ntfs",
  "bds-tree",
  "bds-types",
  "bds-walk",
