@@ -134,6 +134,11 @@ pub struct RawEntry {
     pub attrs: u32,
     /// Last-write time as Windows FILETIME (100ns since 1601-01-01 UTC).
     pub mtime_filetime: u64,
+    /// NTFS File Reference Number (low 48 bits of the MFT reference).
+    /// Populated only by the MFT scanner; `0` from the walker. Needed
+    /// by USN-journal delta apply to map records back into the tree.
+    #[serde(default)]
+    pub frn: u64,
 }
 
 /// Output of a scan before tree-building.

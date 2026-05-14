@@ -27,13 +27,20 @@ mod error;
 mod ffi;
 mod mft;
 mod scanner;
+mod usn;
 
 pub use error::NtfsError;
 pub use ffi::{
     UsnJournalState, is_elevated as is_elevated_process, is_ntfs as is_ntfs_volume,
     query_usn_journal, volume_serial,
 };
-pub use scanner::{ScanOptions, ScanVolumeOutcome, scan_volume_root};
+pub use scanner::{MftReader, MftRecordSummary, ScanOptions, ScanVolumeOutcome, scan_volume_root};
+pub use usn::{
+    REASON_DATA, REASON_STRUCTURE, USN_REASON_BASIC_INFO_CHANGE, USN_REASON_CLOSE,
+    USN_REASON_DATA_EXTEND, USN_REASON_DATA_OVERWRITE, USN_REASON_DATA_TRUNCATION,
+    USN_REASON_FILE_CREATE, USN_REASON_FILE_DELETE, USN_REASON_RENAME_NEW_NAME,
+    USN_REASON_RENAME_OLD_NAME, UsnRecord, read_journal_range,
+};
 
 /// True if a path identifies an NTFS volume root (e.g. `C:\`).
 ///

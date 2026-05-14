@@ -22,7 +22,10 @@ use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"BDSCACHE";
-const VERSION: u32 = 1;
+// Version 2: RawEntry gained a `frn` field for USN-journal delta apply.
+// Older v1 caches don't have it; readers return BadVersion and the
+// orchestrator falls through to a fresh scan.
+const VERSION: u32 = 2;
 const ZSTD_LEVEL: i32 = 3;
 
 #[derive(Debug, thiserror::Error)]
@@ -222,6 +225,7 @@ mod tests {
                     allocated: 0,
                     attrs: 0x10,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
                 RawEntry {
                     parent: 0,
@@ -230,6 +234,7 @@ mod tests {
                     allocated: 4096,
                     attrs: 0,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
             ],
             root_path: PathBuf::from(r"C:\test"),

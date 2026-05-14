@@ -75,6 +75,7 @@ pub fn walk_with_progress(
         allocated: 0,
         attrs: meta.file_attributes(),
         mtime_filetime: meta.last_write_time(),
+        frn: 0,
     };
 
     let state = Arc::new(State {
@@ -156,6 +157,7 @@ fn process_dir(scope: &rayon::Scope<'_>, state: &Arc<State>, parent_idx: u32, di
             allocated: size, // refined by MFT scanner in M3
             attrs,
             mtime_filetime: meta.last_write_time(),
+            frn: 0, // walker doesn't have FRNs; USN delta uses MFT scans only
         });
 
         // Progress counters. Relaxed is fine — the ticker reads

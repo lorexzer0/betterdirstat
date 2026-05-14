@@ -6,10 +6,11 @@
 //! badge. Optionally reads/writes a binary cache so reopens are
 //! near-instant when nothing has changed.
 
+mod delta;
 pub mod protected;
 
 use bds_cache::{CacheMetadata, cache_path_for, now_filetime, read_cache, write_cache};
-use bds_ntfs::{UsnJournalState, volume_serial};
+use bds_ntfs::{MftReader, UsnJournalState, query_usn_journal, read_journal_range, volume_serial};
 use bds_types::{RawScan, ScanError, ScanProgress, ScanResult};
 use crossbeam_channel::Sender;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,8 @@ pub struct ScanOptions {
     pub progress: Option<Sender<ScanProgress>>,
     /// How the on-disk cache should participate in this scan.
     pub cache: CacheMode,
+    /// Whether to apply USN-journal deltas on a cache hit.
+    pub delta: DeltaMode,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -66,6 +69,18 @@ impl CacheMode {
     }
 }
 
+/// How (or whether) to apply USN journal deltas on a cache hit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DeltaMode {
+    /// On cache hit, read the USN journal since `cached.next_usn`
+    /// and apply changes (create / delete / size update). Default.
+    #[default]
+    Apply,
+    /// Skip delta apply — return the cached scan as-is. Useful when
+    /// the user knows they want the *old* snapshot.
+    Skip,
+}
+
 /// Status reported back so the UI can show whether the cache hit and
 /// how long things took. Cheap to construct so it's always returned.
 #[derive(Debug, Clone, Copy, Default)]
@@ -75,6 +90,9 @@ pub struct ScanTiming {
     pub from_cache: bool,
     /// `true` when we wrote a new cache file at the end of the scan.
     pub wrote_cache: bool,
+    /// Number of USN-journal records applied to the cached scan.
+    /// Zero on a fresh scan or a cache hit with no changes.
+    pub delta_records: u64,
 }
 
 /// Scan `root` and return an aggregated, protected-prefix-tagged tree.
@@ -107,14 +125,48 @@ pub fn scan_with(
     // Cache key requires a valid drive letter + volume serial.
     let cache_handles = cache_keys(root);
 
-    // 1. Try the cache.
+    // 1. Try the cache. On a hit, optionally apply USN delta so the
+    //    result reflects changes that happened since the cache was
+    //    written.
     if opts.cache.reads()
         && let Some((cp, serial)) = cache_handles.as_ref()
         && let Ok(Some((raw, meta))) = read_cache(cp)
         && meta.volume_serial == *serial
     {
         timing.from_cache = true;
-        let result = bds_tree::build(raw, |p| policy.is_protected(p));
+
+        // Delta apply path. Any failure during USN reading or MFT
+        // re-reads silently falls through to "return cached as-is" —
+        // it's the conservative choice (cached data is stale but
+        // structurally correct) and beats failing a cache-hit path.
+        let (updated_scan, applied) = if matches!(opts.delta, DeltaMode::Apply)
+            && meta.usn_journal_id != 0
+            && let Some(drive) = drive_letter_of(root)
+        {
+            try_delta_apply(raw, drive, meta.usn_journal_id, meta.next_usn)
+        } else {
+            (raw, DeltaApplyResult::default())
+        };
+        timing.delta_records = applied.records;
+
+        // Rewrite the cache with the new next_usn so the next launch
+        // picks up from here (only if anything actually changed and
+        // we have a writable cache).
+        if opts.cache.writes() && applied.records > 0 {
+            let new_meta = CacheMetadata {
+                volume_serial: meta.volume_serial,
+                root_path: updated_scan.root_path.clone(),
+                written_at_filetime: now_filetime(),
+                usn_journal_id: meta.usn_journal_id,
+                next_usn: applied.new_next_usn,
+                backend: meta.backend,
+            };
+            if write_cache(cp, &updated_scan, &new_meta).is_ok() {
+                timing.wrote_cache = true;
+            }
+        }
+
+        let result = bds_tree::build(updated_scan, |p| policy.is_protected(p));
         return Ok((result, timing));
     }
 
@@ -187,6 +239,53 @@ fn run_scanner(
             Ok((bds_walk::walk_with_progress(root, progress)?, None))
         }
     }
+}
+
+#[derive(Default)]
+struct DeltaApplyResult {
+    records: u64,
+    new_next_usn: u64,
+}
+
+fn try_delta_apply(
+    cached: RawScan,
+    drive: char,
+    cached_journal_id: u64,
+    cached_next_usn: u64,
+) -> (RawScan, DeltaApplyResult) {
+    let Ok(reader) = MftReader::open(drive) else {
+        return (cached, DeltaApplyResult::default());
+    };
+    let Some(usn_state) = query_usn_journal(reader.volume()) else {
+        return (cached, DeltaApplyResult::default());
+    };
+    if usn_state.journal_id != cached_journal_id {
+        // Journal was reset (boot from another OS, /usn:deletejournal,
+        // etc.). Cached next_usn is meaningless — caller's "cached
+        // as-is" fallback will still beat showing nothing.
+        return (cached, DeltaApplyResult::default());
+    }
+    if usn_state.next_usn <= cached_next_usn {
+        // Nothing changed since the cache was written.
+        return (cached, DeltaApplyResult::default());
+    }
+    let Ok((records, new_next_usn)) =
+        read_journal_range(reader.volume(), cached_journal_id, cached_next_usn)
+    else {
+        return (cached, DeltaApplyResult::default());
+    };
+    if records.is_empty() {
+        return (cached, DeltaApplyResult::default());
+    }
+
+    let outcome = delta::apply(cached, &records, &reader);
+    (
+        outcome.scan,
+        DeltaApplyResult {
+            records: outcome.records_seen,
+            new_next_usn,
+        },
+    )
 }
 
 fn mft_scan(

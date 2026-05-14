@@ -198,6 +198,7 @@ mod tests {
                     allocated: 0,
                     attrs: FILE_ATTRIBUTE_DIRECTORY,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
                 RawEntry {
                     parent: 0,
@@ -206,6 +207,7 @@ mod tests {
                     allocated: 10,
                     attrs: 0,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
                 RawEntry {
                     parent: 0,
@@ -214,6 +216,7 @@ mod tests {
                     allocated: 0,
                     attrs: FILE_ATTRIBUTE_DIRECTORY,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
                 RawEntry {
                     parent: 2,
@@ -222,6 +225,7 @@ mod tests {
                     allocated: 30,
                     attrs: 0,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
                 RawEntry {
                     parent: 2,
@@ -230,6 +234,7 @@ mod tests {
                     allocated: 5,
                     attrs: 0,
                     mtime_filetime: 0,
+                    frn: 0,
                 },
             ],
             root_path: PathBuf::from(r"C:\test"),

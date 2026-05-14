@@ -66,6 +66,134 @@ pub struct ScanVolumeOutcome {
     pub usn: Option<UsnJournalState>,
 }
 
+/// Lightweight summary of a single MFT record. Returned by the
+/// [`MftReader`] when delta-apply code needs to fetch one file's
+/// current state from the volume.
+#[derive(Debug, Clone)]
+pub struct MftRecordSummary {
+    pub frn: u64,
+    pub parent_frn: u64,
+    pub name: String,
+    pub size: u64,
+    pub allocated: u64,
+    pub attrs: u32,
+    pub mtime_filetime: u64,
+    pub is_dir: bool,
+}
+
+/// Stateful reader for targeted MFT records. The expensive setup
+/// (opening the volume, parsing the boot sector, walking MFT record
+/// 0 to discover the MFT's own data runs) is paid once per
+/// [`MftReader`]; subsequent `read_entry` calls are one seek+read.
+pub struct MftReader {
+    vol: VolumeHandle,
+    bs: BootSector,
+    mft_runs: Vec<DataRun>,
+}
+
+impl MftReader {
+    /// Open the volume and bootstrap the MFT reader. Requires the
+    /// process to be elevated (same as a full MFT scan).
+    pub fn open(drive_letter: char) -> Result<Self, NtfsError> {
+        if !crate::ffi::is_elevated() {
+            return Err(NtfsError::AccessDenied(PathBuf::from(format!(
+                r"\\.\{drive_letter}:"
+            ))));
+        }
+        let vol = VolumeHandle::open(drive_letter)?;
+        let mut bs_buf = vec![0u8; 4096];
+        let n = vol.read_at(0, &mut bs_buf)?;
+        if n < 512 {
+            return Err(NtfsError::Malformed("short read on boot sector"));
+        }
+        let bs = boot::parse(&bs_buf[..n])?;
+        let mft_runs = read_mft_data_runs(&vol, &bs)?;
+        Ok(Self { vol, bs, mft_runs })
+    }
+
+    /// Re-read one MFT record by FRN and return a digest of its
+    /// `$FILE_NAME` + `$DATA`. Returns `None` for records that aren't
+    /// in use, are extension records, are filesystem metadata, or
+    /// fall outside the MFT's currently-allocated extents.
+    pub fn read_entry(&self, frn: u64) -> Option<MftRecordSummary> {
+        let record_size = self.bs.bytes_per_mft_record as usize;
+        let offset = byte_offset_of_record(
+            frn,
+            &self.mft_runs,
+            self.bs.bytes_per_mft_record,
+            self.bs.bytes_per_cluster(),
+        )?;
+        let mut buf = vec![0u8; record_size];
+        self.vol.read_at(offset, &mut buf).ok()?;
+        if &buf[0..4] != b"FILE" {
+            return None;
+        }
+        let header = parse_header(&buf).ok()?;
+        if !header.in_use() || header.is_extension() {
+            return None;
+        }
+        apply_fixup(
+            &mut buf,
+            header.usa_offset,
+            header.usa_count,
+            self.bs.bytes_per_sector,
+        )
+        .ok()?;
+        let fname = pick_best_file_name(&buf, header.first_attribute_offset)?;
+        let is_dir = (header.flags & RECORD_IS_DIRECTORY) != 0;
+
+        // Same size-resolution order as process_record below.
+        let (size, allocated) = if is_dir {
+            (0u64, 0u64)
+        } else {
+            let base_data = parse_data(&buf, header.first_attribute_offset);
+            if let Some(d) = base_data.as_ref().filter(|d| d.real_size > 0) {
+                (d.real_size, d.allocated_size.max(d.real_size))
+            } else if let Some(sa) = read_size_from_extension(
+                &buf,
+                header.first_attribute_offset,
+                &self.bs,
+                &self.mft_runs,
+                &self.vol,
+            ) {
+                sa
+            } else if fname.real_size_hint > 0 {
+                (
+                    fname.real_size_hint,
+                    fname.alloc_size_hint.max(fname.real_size_hint),
+                )
+            } else if let Some(d) = base_data {
+                (d.real_size, d.allocated_size.max(d.real_size))
+            } else {
+                (0, 0)
+            }
+        };
+
+        let attrs = if is_dir {
+            fname.attrs | FILE_ATTRIBUTE_DIRECTORY
+        } else {
+            fname.attrs
+        };
+
+        Some(MftRecordSummary {
+            frn,
+            parent_frn: fname.parent_frn,
+            name: fname.name,
+            size,
+            allocated,
+            attrs,
+            mtime_filetime: fname.mtime_filetime,
+            is_dir,
+        })
+    }
+
+    /// Expose the volume handle so callers can read USN journal records
+    /// against the same open device.
+    pub fn volume(&self) -> &VolumeHandle {
+        &self.vol
+    }
+}
+
 /// Scan an NTFS volume root (e.g. `C:\`) by direct MFT parsing.
 ///
 /// Returns `NtfsError::AccessDenied` if not elevated, `NotNtfs` if
@@ -588,6 +716,7 @@ fn build_entries(records: Vec<ParseResult>, root_path: PathBuf) -> Vec<RawEntry>
         allocated: 0,
         attrs: FILE_ATTRIBUTE_DIRECTORY,
         mtime_filetime: 0,
+        frn: ROOT_FRN,
     });
 
     let mut frn_to_entry: HashMap<u64, u32> = HashMap::with_capacity(records.len() + 1);
@@ -620,6 +749,7 @@ fn build_entries(records: Vec<ParseResult>, root_path: PathBuf) -> Vec<RawEntry>
                 allocated: r.allocated,
                 attrs: r.attrs,
                 mtime_filetime: r.mtime_filetime,
+                frn: r.frn,
             });
             frn_to_entry.insert(r.frn, new_idx);
             if r.is_dir {

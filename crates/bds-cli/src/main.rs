@@ -12,7 +12,7 @@
 
 use anyhow::Result;
 use bds_bloat::{BloatReport, detect};
-use bds_scan::{BackendChoice, CacheMode, ProtectedPolicy, ScanOptions, scan_with};
+use bds_scan::{BackendChoice, CacheMode, DeltaMode, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{FileNode, NodeId, ScanProgress, ScanResult};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -36,6 +36,10 @@ struct Cli {
     /// Force a fresh scan but still update the cache afterwards.
     #[arg(long, global = true, conflicts_with = "no_cache")]
     refresh_cache: bool,
+
+    /// Skip USN-journal delta apply on cache hit (return cached as-is).
+    #[arg(long, global = true)]
+    no_delta: bool,
 
     #[command(subcommand)]
     cmd: Cmd,
@@ -104,14 +108,19 @@ fn main() -> Result<()> {
     } else {
         CacheMode::ReadWrite
     };
+    let delta = if cli.no_delta {
+        DeltaMode::Skip
+    } else {
+        DeltaMode::Apply
+    };
     match cli.cmd {
         Cmd::Scan {
             path,
             top,
             top_files,
-        } => cmd_scan(&path, backend, cache, top, top_files),
+        } => cmd_scan(&path, backend, cache, delta, top, top_files),
         Cmd::Bloat { path, per_category } => {
-            cmd_bloat(&path, backend, cache, per_category)
+            cmd_bloat(&path, backend, cache, delta, per_category)
         }
         Cmd::Treemap {
             path,
@@ -119,7 +128,7 @@ fn main() -> Result<()> {
             height,
             max_depth,
             json,
-        } => cmd_treemap(&path, backend, cache, width, height, max_depth, json),
+        } => cmd_treemap(&path, backend, cache, delta, width, height, max_depth, json),
     }
 }
 
@@ -127,10 +136,11 @@ fn cmd_scan(
     path: &std::path::Path,
     backend: BackendChoice,
     cache: CacheMode,
+    delta: DeltaMode,
     top: usize,
     top_files: usize,
 ) -> Result<()> {
-    let result = run_scan(path, backend, cache)?;
+    let result = run_scan(path, backend, cache, delta)?;
 
     let total_dirs = result.nodes.iter().filter(|n| n.is_dir()).count();
     let total_files = result.nodes.len() - total_dirs;
@@ -148,24 +158,27 @@ fn cmd_bloat(
     path: &std::path::Path,
     backend: BackendChoice,
     cache: CacheMode,
+    delta: DeltaMode,
     per_category: usize,
 ) -> Result<()> {
-    let result = run_scan(path, backend, cache)?;
+    let result = run_scan(path, backend, cache, delta)?;
     let report = detect(&result);
     print_bloat_report(&result, &report, per_category);
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_treemap(
     path: &std::path::Path,
     backend: BackendChoice,
     cache: CacheMode,
+    delta: DeltaMode,
     width: f32,
     height: f32,
     max_depth: u32,
     json: bool,
 ) -> Result<()> {
-    let result = run_scan(path, backend, cache)?;
+    let result = run_scan(path, backend, cache, delta)?;
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -190,6 +203,7 @@ fn run_scan(
     path: &std::path::Path,
     backend: BackendChoice,
     cache: CacheMode,
+    delta: DeltaMode,
 ) -> Result<ScanResult> {
     eprintln!("scanning {} ...", path.display());
 
@@ -224,6 +238,7 @@ fn run_scan(
             backend,
             progress: Some(tx),
             cache,
+            delta,
         },
     )?;
     // scan_with consumed our sender; with no senders left the
@@ -236,12 +251,17 @@ fn run_scan(
         BackendChoice::ForceWalker => "walker (forced)",
         BackendChoice::ForceMft => "mft (forced)",
     };
-    let cache_note = if timing.from_cache {
-        " [cache hit]"
+    let cache_note = if timing.from_cache && timing.delta_records > 0 {
+        format!(
+            " [cache hit + {} USN records applied]",
+            timing.delta_records
+        )
+    } else if timing.from_cache {
+        " [cache hit]".to_string()
     } else if timing.wrote_cache {
-        " [cache written]"
+        " [cache written]".to_string()
     } else {
-        ""
+        String::new()
     };
     eprintln!("scanned in {elapsed:.2?} [{badge}]{cache_note}");
     Ok(result)

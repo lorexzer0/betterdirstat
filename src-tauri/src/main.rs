@@ -79,6 +79,7 @@ fn scan_path(
             backend: BackendChoice::Auto,
             progress: Some(tx),
             cache: CacheMode::ReadWrite,
+            delta: bds_scan::DeltaMode::Apply,
         },
     )
     .map_err(|e| e.to_string())?;
