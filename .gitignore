@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+Cargo.lock.bak
+.vscode/
+.idea/
+*.pdb
+*.exe
+!/scripts/*.exe
+
+# Tauri build artifacts (later milestones)
+/src-tauri/target/
+/ui/node_modules/
+/ui/dist/

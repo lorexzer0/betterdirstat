@@ -1,0 +1,16 @@
+[package]
+name = "bds-scan"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Scan orchestrator and protected-prefix policy for BetterDirStat."
+
+[lints]
+workspace = true
+
+[dependencies]
+bds-types.workspace = true
+bds-walk.workspace = true
+bds-tree.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "bds-cli"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Command-line driver for BetterDirStat (development tool)."
+
+[[bin]]
+name = "bds"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+bds-types.workspace = true
+bds-scan.workspace = true
+bds-tree.workspace = true
+clap.workspace = true
+humansize.workspace = true
+anyhow.workspace = true
