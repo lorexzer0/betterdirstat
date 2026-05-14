@@ -115,13 +115,12 @@ struct TreemapResponse {
 }
 
 #[tauri::command]
-fn scan_path(
+async fn scan_path(
     app: tauri::AppHandle,
     path: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<ScanSummary, String> {
     let path = PathBuf::from(path);
-    let policy = ProtectedPolicy::detect();
 
     // Live progress: scanner threads send snapshots through this
     // channel; a relay thread re-emits them as `scan-progress` events
@@ -136,17 +135,30 @@ fn scan_path(
     });
 
     let started = Instant::now();
-    let (result, _timing) = scan_with(
-        &path,
-        &policy,
-        &ScanOptions {
-            backend: BackendChoice::Auto,
-            progress: Some(tx),
-            cache: CacheMode::ReadWrite,
-            delta: bds_scan::DeltaMode::Apply,
-        },
-    )
-    .map_err(|e| e.to_string())?;
+    // The scan is a blocking, multi-second (sometimes multi-minute)
+    // call. Tauri 2 runs synchronous commands on the main thread —
+    // the same thread that drives the webview's message pump and
+    // dispatches our `scan-progress` events. Blocking here would
+    // freeze the window and starve the events of delivery.
+    // Push the work onto a blocking-task thread so the main thread
+    // stays free.
+    let scan_path_owned = path.clone();
+    let scan_outcome = tauri::async_runtime::spawn_blocking(move || {
+        let policy = ProtectedPolicy::detect();
+        scan_with(
+            &scan_path_owned,
+            &policy,
+            &ScanOptions {
+                backend: BackendChoice::Auto,
+                progress: Some(tx),
+                cache: CacheMode::ReadWrite,
+                delta: bds_scan::DeltaMode::Apply,
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("scan task panicked: {e}"))?;
+    let (result, _timing) = scan_outcome.map_err(|e| e.to_string())?;
     let _ = relay.join();
 
     let dir_count = result.nodes.iter().filter(|n| n.is_dir()).count() as u64;
