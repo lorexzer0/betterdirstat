@@ -42,7 +42,7 @@ pub fn build(scan: RawScan, mut is_protected: impl FnMut(&Path) -> bool) -> Scan
         entries,
         root_path,
         errors,
-        backend: _,
+        backend,
     } = scan;
 
     let n = entries.len();
@@ -118,6 +118,7 @@ pub fn build(scan: RawScan, mut is_protected: impl FnMut(&Path) -> bool) -> Scan
         nodes,
         root_path,
         errors,
+        backend,
     }
 }
 

@@ -8,6 +8,7 @@ import {
   getTreemap,
   getTreemapFor,
   onScanProgress,
+  restartAsAdmin,
   scanPath,
 } from "./api";
 import { Treemap, formatBytes } from "./treemap";
@@ -25,6 +26,24 @@ const bloatBtn = $<HTMLButtonElement>("bloat-btn");
 const statusEl = $("status");
 const canvas = $<HTMLCanvasElement>("treemap");
 const tooltip = $("tooltip");
+const adminNag = $("admin-nag");
+const adminNagText = $("admin-nag-text");
+const adminNagBtn = $<HTMLButtonElement>("admin-nag-btn");
+const adminNagClose = $<HTMLButtonElement>("admin-nag-close");
+
+adminNagBtn.addEventListener("click", async () => {
+  adminNagBtn.disabled = true;
+  try {
+    await restartAsAdmin();
+  } catch (e) {
+    setStatus(`restart failed: ${e}`, true);
+    adminNagBtn.disabled = false;
+  }
+});
+adminNagClose.addEventListener("click", () => {
+  adminNagDismissed = true;
+  hideAdminNag();
+});
 const breadcrumbs = $("breadcrumbs");
 const bloatPanel = $("bloat-panel");
 const bloatTotal = $("bloat-total");
@@ -136,16 +155,42 @@ async function runScan(): Promise<void> {
   }
   unlisten();
   lastSummary = summary;
+
+  const backendBadge = summary.backend === "mft" ? "MFT" : "walker";
   setStatus(
-    `${summary.file_count.toLocaleString()} files · ${summary.dir_count.toLocaleString()} dirs · ` +
+    `${backendBadge} · ${summary.file_count.toLocaleString()} files · ` +
+      `${summary.dir_count.toLocaleString()} dirs · ` +
       `${formatBytes(summary.total_size_bytes)} · ${summary.elapsed_ms} ms` +
       (summary.errors > 0 ? ` · ${summary.errors} skipped` : ""),
   );
+
+  // Offer to restart as admin when we just ran the slow walker on a
+  // volume root that COULD use MFT with elevation. One-shot prompt
+  // per scan — dismissing is sticky for the rest of the session.
+  if (summary.can_use_mft_with_admin && !adminNagDismissed) {
+    showAdminNag(summary);
+  } else {
+    hideAdminNag();
+  }
+
   await refreshTreemap();
   if (!bloatPanel.hidden) {
     await refreshBloat();
   }
   scanBtn.disabled = false;
+}
+
+let adminNagDismissed = false;
+
+function showAdminNag(summary: ScanSummary): void {
+  adminNag.hidden = false;
+  adminNagText.textContent =
+    `Scanned ${summary.root_path} with the walker in ${summary.elapsed_ms} ms. ` +
+    `Restart as admin to use the MFT scanner — typically ~30× faster on full volumes.`;
+}
+
+function hideAdminNag(): void {
+  adminNag.hidden = true;
 }
 
 function drillInto(t: Tile): void {

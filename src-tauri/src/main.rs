@@ -8,7 +8,7 @@
 use bds_bloat::BloatReport;
 use bds_scan::{BackendChoice, CacheMode, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
-use bds_types::{NodeId, ScanProgress, ScanResult};
+use bds_types::{NodeId, ScanProgress, ScanResult, ScannerBackend};
 use parking_lot::RwLock;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -31,7 +31,71 @@ struct ScanSummary {
     dir_count: u64,
     errors: u64,
     elapsed_ms: u64,
+    /// "mft" or "walker" — which backend actually produced this result.
+    backend: &'static str,
+    /// True when scanning the path could *benefit* from elevation
+    /// (i.e. it's an NTFS volume root) but we ended up on the walker.
+    /// The UI uses this to surface a "Restart as admin" prompt.
+    can_use_mft_with_admin: bool,
+    /// True when the current process is already elevated.
+    is_elevated: bool,
 }
+
+#[derive(Serialize)]
+struct AppPrivileges {
+    is_elevated: bool,
+}
+
+#[tauri::command]
+fn get_privileges() -> AppPrivileges {
+    AppPrivileges {
+        is_elevated: bds_ntfs::is_elevated_process(),
+    }
+}
+
+/// Relaunch the current executable with the UAC "runas" verb so the
+/// new process is elevated, then exit the current (non-elevated) one.
+/// The frontend calls this when the user clicks "Restart as admin"
+/// to get the fast MFT scan path.
+#[tauri::command]
+fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::PCWSTR;
+
+    let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
+    let exe_w: Vec<u16> = exe
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let empty: Vec<u16> = std::iter::once(0).collect();
+
+    // SAFETY: all four PCWSTR values point at null-terminated UTF-16
+    // buffers we just allocated and keep alive through the call.
+    // ShellExecuteW returns an HINSTANCE; values <= 32 indicate
+    // failure (which includes UAC cancellation).
+    let h = unsafe {
+        ShellExecuteW(
+            HWND::default(),
+            PCWSTR(verb.as_ptr()),
+            PCWSTR(exe_w.as_ptr()),
+            PCWSTR(empty.as_ptr()),
+            PCWSTR(empty.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
+    if h.0 as usize <= 32 {
+        return Err("UAC prompt cancelled or failed".to_string());
+    }
+    // Exit cleanly so the elevated process owns the window.
+    app.exit(0);
+    Ok(())
+}
+
+use std::os::windows::ffi::OsStrExt;
 
 #[derive(Serialize)]
 struct TileDto {
@@ -88,6 +152,18 @@ fn scan_path(
     let dir_count = result.nodes.iter().filter(|n| n.is_dir()).count() as u64;
     let file_count = (result.nodes.len() as u64).saturating_sub(dir_count);
 
+    let is_elevated = bds_ntfs::is_elevated_process();
+    let backend_str = match result.backend {
+        ScannerBackend::Mft => "mft",
+        ScannerBackend::Walker => "walker",
+    };
+    // The walker fallback only matters (i.e. an admin restart would
+    // actually help) when the user asked to scan an NTFS volume root.
+    let can_use_mft_with_admin = result.backend == ScannerBackend::Walker
+        && bds_ntfs::looks_like_volume_root(&path)
+        && drive_letter_of(&path).is_some_and(bds_ntfs::is_ntfs_volume)
+        && !is_elevated;
+
     let summary = ScanSummary {
         root_path: result.root_path.to_string_lossy().into_owned(),
         total_size_bytes: result.root().size_bytes,
@@ -96,10 +172,21 @@ fn scan_path(
         dir_count: dir_count.saturating_sub(1),
         errors: result.errors,
         elapsed_ms: started.elapsed().as_millis() as u64,
+        backend: backend_str,
+        can_use_mft_with_admin,
+        is_elevated,
     };
 
     *state.last.write() = Some(Arc::new(result));
     Ok(summary)
+}
+
+fn drive_letter_of(p: &std::path::Path) -> Option<char> {
+    let s = p.to_string_lossy();
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    let second = chars.next()?;
+    (first.is_ascii_alphabetic() && second == ':').then(|| first.to_ascii_uppercase())
 }
 
 #[tauri::command]
@@ -222,6 +309,8 @@ fn main() {
             get_treemap,
             get_treemap_for,
             get_bloat,
+            get_privileges,
+            restart_as_admin,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -237,6 +237,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bds-bloat",
+ "bds-ntfs",
  "bds-scan",
  "bds-tree",
  "bds-types",
@@ -246,6 +247,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows 0.58.0",
 ]
 
 [[package]]

@@ -12,6 +12,18 @@ export interface ScanProgress {
   current_path: string | null;
 }
 
+export interface AppPrivileges {
+  is_elevated: boolean;
+}
+
+export function getPrivileges(): Promise<AppPrivileges> {
+  return invoke("get_privileges");
+}
+
+export function restartAsAdmin(): Promise<void> {
+  return invoke("restart_as_admin");
+}
+
 /** Subscribe to live progress while a scan runs. Returns an unlisten fn. */
 export function onScanProgress(
   handler: (p: ScanProgress) => void,
@@ -26,6 +38,12 @@ export interface ScanSummary {
   dir_count: number;
   errors: number;
   elapsed_ms: number;
+  /** "mft" or "walker" — which backend produced this result. */
+  backend: "mft" | "walker";
+  /** True when restarting as admin would unlock the fast MFT path. */
+  can_use_mft_with_admin: boolean;
+  /** True when the current process is already elevated. */
+  is_elevated: boolean;
 }
 
 export interface Rect {

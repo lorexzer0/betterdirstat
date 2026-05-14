@@ -356,6 +356,7 @@ mod tests {
             nodes,
             root_path,
             errors: 0,
+            backend: bds_types::ScannerBackend::Walker,
         }
     }
 

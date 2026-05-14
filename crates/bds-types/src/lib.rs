@@ -208,6 +208,10 @@ pub struct ScanResult {
     /// Volume-error count: directories/files we couldn't enumerate
     /// (permissions, transient I/O, etc.). Scan still succeeds.
     pub errors: u64,
+    /// Which scanner backend produced this result. Lets the UI show
+    /// users when they're on the slow walker path (and prompt for
+    /// admin to switch to the fast MFT path).
+    pub backend: ScannerBackend,
 }
 
 impl ScanResult {
@@ -310,6 +314,7 @@ mod tests {
             nodes: vec![root],
             root_path: PathBuf::from(r"C:\"),
             errors: 0,
+            backend: ScannerBackend::Walker,
         };
         assert!(r.children(r.root_id()).next().is_none());
     }

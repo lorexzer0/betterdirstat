@@ -310,6 +310,7 @@ mod tests {
             nodes,
             root_path: std::path::PathBuf::from(r"C:\test"),
             errors: 0,
+            backend: bds_types::ScannerBackend::Walker,
         }
     }
 

@@ -10,8 +10,21 @@ description = "BetterDirStat Tauri shell."
 name = "betterdirstat"
 path = "src/main.rs"
 
-[lints]
-workspace = true
+# Inherit the workspace clippy config but opt out of the unsafe_code
+# forbid: this crate has one small unsafe block to call ShellExecuteExW
+# for the "Restart as admin" flow.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+needless_pass_by_value = "allow"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -21,9 +34,18 @@ bds-types.workspace = true
 bds-scan.workspace = true
 bds-tree.workspace = true
 bds-bloat.workspace = true
+bds-ntfs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true
 parking_lot.workspace = true
 crossbeam-channel.workspace = true
 tauri = { version = "2", features = [] }
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
