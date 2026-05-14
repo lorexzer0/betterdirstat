@@ -1,5 +1,7 @@
 /target
 **/*.rs.bk
+trace.log
+*.trace.log
 Cargo.lock.bak
 .vscode/
 .idea/

@@ -117,10 +117,74 @@ impl<'a> Iterator for AttrIter<'a> {
 }
 
 /// True if this record has an `$ATTRIBUTE_LIST` attribute. Those records
-/// have their attributes split across multiple MFT entries — we skip
-/// them in v1 of the scanner.
+/// have their attributes split across multiple MFT entries; callers
+/// must follow `parse_attribute_list` to find the extension records.
 pub fn has_attribute_list(record: &[u8], first_attr_offset: u16) -> bool {
     AttrIter::new(record, first_attr_offset).any(|a| a.type_code == ATTR_ATTRIBUTE_LIST)
+}
+
+/// One entry of an `$ATTRIBUTE_LIST`. Tells us which extension MFT
+/// record holds a given attribute, and from which VCN it starts.
+#[derive(Debug, Clone, Copy)]
+pub struct AttributeListEntry {
+    pub type_code: u32,
+    pub starting_vcn: u64,
+    /// Low 48 bits of the MFT reference of the extension record that
+    /// holds this attribute.
+    pub extension_frn: u64,
+    /// Attribute name length, in u16 chars. 0 = unnamed (the main
+    /// stream). Non-zero means it's an alternate data stream like
+    /// `Zone.Identifier` — *not* the file's primary `$DATA`.
+    pub name_length: u8,
+}
+
+/// Parse the body bytes of an `$ATTRIBUTE_LIST` (i.e. the value, not
+/// the attribute header) into a list of entries.
+pub fn parse_attribute_list_body(body: &[u8]) -> Vec<AttributeListEntry> {
+    let mut entries = Vec::with_capacity(8);
+    let mut pos = 0;
+    while pos + 26 <= body.len() {
+        let type_code = le_u32(&body[pos..pos + 4]);
+        let record_length = le_u16(&body[pos + 4..pos + 6]) as usize;
+        let name_length = body[pos + 6];
+        // Per spec record_length is 8-byte aligned and ≥ 0x18.
+        if record_length < 0x18 || pos + record_length > body.len() {
+            break;
+        }
+        let starting_vcn = le_u64(&body[pos + 8..pos + 16]);
+        let extension_frn = le_u64(&body[pos + 16..pos + 24]) & 0x0000_FFFF_FFFF_FFFF;
+        entries.push(AttributeListEntry {
+            type_code,
+            starting_vcn,
+            extension_frn,
+            name_length,
+        });
+        pos += record_length;
+    }
+    entries
+}
+
+/// Parse a resident `$ATTRIBUTE_LIST` attribute. Returns empty if the
+/// attribute is non-resident — callers must read the run-list off
+/// the volume in that case (see `scanner::read_attribute_list`).
+pub fn parse_attribute_list(attr_bytes: &[u8]) -> Vec<AttributeListEntry> {
+    if attr_bytes.len() < 22 || attr_bytes[8] != 0 {
+        return Vec::new();
+    }
+    let value_length = le_u32(&attr_bytes[16..20]) as usize;
+    let value_offset = le_u16(&attr_bytes[20..22]) as usize;
+    if value_offset.saturating_add(value_length) > attr_bytes.len() {
+        return Vec::new();
+    }
+    parse_attribute_list_body(&attr_bytes[value_offset..value_offset + value_length])
+}
+
+/// Find the `$ATTRIBUTE_LIST` attribute in `record` and return its
+/// raw bytes (header + body). Returns `None` if absent.
+pub fn find_attribute_list_attr(record: &[u8], first_attr_offset: u16) -> Option<&[u8]> {
+    AttrIter::new(record, first_attr_offset)
+        .find(|a| a.type_code == ATTR_ATTRIBUTE_LIST)
+        .map(|a| a.bytes)
 }
 
 /// Parse a `$FILE_NAME` attribute body. The attribute is always
@@ -209,9 +273,17 @@ pub fn parse_data(record: &[u8], first_attr_offset: u16) -> Option<DataAttr> {
         let is_sparse = flags & 0x8000 != 0;
         if attr.non_resident {
             // Non-resident extended header:
-            // alloc=40..48, real=48..56
+            // starting_vcn=16..24, alloc=40..48, real=48..56
             if attr.bytes.len() < 56 {
-                return None;
+                continue;
+            }
+            // Skip continuation segments — only the head ($DATA whose
+            // starting VCN is 0) carries the authoritative real_size
+            // for the whole attribute. Encountered when an extension
+            // record contains both head and continuation segments.
+            let starting_vcn = le_u64(&attr.bytes[16..24]);
+            if starting_vcn != 0 {
+                continue;
             }
             let allocated_size = le_u64(&attr.bytes[40..48]);
             let real_size = le_u64(&attr.bytes[48..56]);

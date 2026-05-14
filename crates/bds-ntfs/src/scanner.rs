@@ -11,7 +11,10 @@
 //!    size, ...).
 //! 6. Topologically order entries (parents first) and emit a `RawScan`.
 
-use crate::attr::{has_attribute_list, parse_data, pick_best_file_name};
+use crate::attr::{
+    ATTR_DATA, AttributeListEntry, find_attribute_list_attr, parse_attribute_list,
+    parse_attribute_list_body, parse_data, pick_best_file_name,
+};
 use crate::boot::{self, BootSector};
 use crate::error::NtfsError;
 use crate::ffi::{VolumeHandle, is_elevated, is_ntfs};
@@ -75,7 +78,10 @@ pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<RawScan, NtfsE
     // 2. MFT record 0 → tells us where the rest of the MFT is.
     let mft_runs = read_mft_data_runs(&vol, &bs)?;
 
-    // 3. Iterate every MFT record via the runs, parsing as we go.
+    // 3. Iterate every MFT record via the runs, parsing as we go. Pass
+    //    the run list through so we can do targeted re-reads when a
+    //    record carries $ATTRIBUTE_LIST and we need the real $DATA size
+    //    from an extension record.
     let parsed = parse_all_records(&vol, &bs, &mft_runs, opts.chunk_bytes)?;
 
     // 4. Build the final RawEntry vector.
@@ -193,7 +199,14 @@ fn parse_all_records(
             let usable = (got / record_size) * record_size;
             for i in (0..usable).step_by(record_size) {
                 let record_buf = &mut buf[i..i + record_size];
-                process_record(record_buf, bs, absolute_record_index, &mut out);
+                process_record(
+                    record_buf,
+                    bs,
+                    runs,
+                    vol,
+                    absolute_record_index,
+                    &mut out,
+                );
                 absolute_record_index += 1;
             }
             offset += got as u64;
@@ -207,6 +220,8 @@ fn parse_all_records(
 fn process_record(
     record: &mut [u8],
     bs: &BootSector,
+    mft_runs: &[DataRun],
+    vol: &VolumeHandle,
     record_index: u64,
     out: &mut Vec<ParseResult>,
 ) {
@@ -230,23 +245,71 @@ fn process_record(
     {
         return;
     }
-    if has_attribute_list(record, header.first_attribute_offset) {
-        // v1: punt on records that spill across multiple MFT entries.
-        return;
-    }
     let Some(fname) = pick_best_file_name(record, header.first_attribute_offset) else {
         return;
     };
     let is_dir = (header.flags & RECORD_IS_DIRECTORY) != 0;
-    let data = if is_dir {
-        None
+
+    // Size resolution, in order of preference:
+    //   1. Unnamed $DATA in this base record *with real_size > 0*. NTFS
+    //      sometimes leaves an empty resident $DATA stub in the base
+    //      record for large fragmented files whose real $DATA lives in
+    //      an extension record — we must NOT accept that stub as the
+    //      authoritative size, or huge files report as zero bytes.
+    //   2. Unnamed $DATA in the extension record pointed at by this
+    //      record's $ATTRIBUTE_LIST. Common for large fragmented files
+    //      where the $DATA's run list won't fit in one MFT record.
+    //   3. The $FILE_NAME size hint. Set at create/rename and not
+    //      updated on data writes — accurate only for write-once files.
+    //   4. The base $DATA's value even if zero (i.e., the file really
+    //      is empty and there's nothing better to report).
+    let trace = std::env::var_os("BDS_NTFS_TRACE").is_some();
+    let has_alist = trace
+        && crate::attr::find_attribute_list_attr(record, header.first_attribute_offset)
+            .is_some();
+    let (size, allocated, source) = if is_dir {
+        (0u64, 0u64, "dir")
     } else {
-        parse_data(record, header.first_attribute_offset)
+        let base_data = parse_data(record, header.first_attribute_offset);
+
+        if let Some(d) = base_data.as_ref().filter(|d| d.real_size > 0) {
+            (d.real_size, d.allocated_size.max(d.real_size), "base")
+        } else if let Some(sa) = read_size_from_extension(
+            record,
+            header.first_attribute_offset,
+            bs,
+            mft_runs,
+            vol,
+        ) {
+            (sa.0, sa.1, "ext")
+        } else if fname.real_size_hint > 0 {
+            let s = fname.real_size_hint;
+            let a = fname.alloc_size_hint.max(s);
+            (s, a, "hint")
+        } else if let Some(d) = base_data {
+            (d.real_size, d.allocated_size.max(d.real_size), "base_zero")
+        } else {
+            (0, 0, "none")
+        }
     };
-    let (size, allocated) = match data {
-        Some(d) => (d.real_size, d.allocated_size.max(d.real_size)),
-        None => (0, 0),
-    };
+    if trace && has_alist && !is_dir {
+        let alist_attr = crate::attr::find_attribute_list_attr(
+            record,
+            header.first_attribute_offset,
+        );
+        let alist_resident =
+            alist_attr.is_some_and(|b| b.get(8).copied() == Some(0));
+        let entries = read_attribute_list(record, header.first_attribute_offset, bs, vol);
+        eprintln!(
+            "TRACE frn={} name={:?} size={} source={} alist_resident={} entries={}",
+            record_index,
+            fname.name,
+            size,
+            source,
+            alist_resident,
+            entries.len(),
+        );
+    }
     let attrs = if is_dir {
         fname.attrs | FILE_ATTRIBUTE_DIRECTORY
     } else {
@@ -262,6 +325,158 @@ fn process_record(
         mtime_filetime: fname.mtime_filetime,
         is_dir,
     });
+}
+
+/// Compute the byte offset of the MFT record numbered `frn`, mapping
+/// through the MFT's own data runs. Returns `None` if the offset would
+/// fall in a sparse hole or past the end of the MFT.
+fn byte_offset_of_record(
+    frn: u64,
+    runs: &[DataRun],
+    record_size: u32,
+    bytes_per_cluster: u64,
+) -> Option<u64> {
+    let target = frn.checked_mul(u64::from(record_size))?;
+    let mut acc: u64 = 0;
+    for run in runs {
+        let run_bytes = run.cluster_count.checked_mul(bytes_per_cluster)?;
+        if target < acc + run_bytes {
+            let off_in_run = target - acc;
+            return run
+                .start_lcn
+                .map(|lcn| lcn * bytes_per_cluster + off_in_run);
+        }
+        acc += run_bytes;
+    }
+    None
+}
+
+/// Read this record's `$ATTRIBUTE_LIST` entries. Handles both the
+/// resident form (parsed inline) and the non-resident form (data
+/// runs are followed off-volume to read the actual list bytes).
+fn read_attribute_list(
+    record: &[u8],
+    first_attr_offset: u16,
+    bs: &BootSector,
+    vol: &VolumeHandle,
+) -> Vec<AttributeListEntry> {
+    let Some(attr_bytes) = find_attribute_list_attr(record, first_attr_offset) else {
+        return Vec::new();
+    };
+    if attr_bytes.len() < 22 {
+        return Vec::new();
+    }
+    let non_resident = attr_bytes[8] != 0;
+    if !non_resident {
+        return parse_attribute_list(attr_bytes);
+    }
+
+    // Non-resident: read the run-list and concatenate the bytes it
+    // points to into one blob, then parse that blob.
+    if attr_bytes.len() < 56 {
+        return Vec::new();
+    }
+    let runs_offset = boot::le_u16(&attr_bytes[32..34]) as usize;
+    let real_size = boot::le_u64(&attr_bytes[48..56]);
+    if runs_offset >= attr_bytes.len() || real_size == 0 {
+        return Vec::new();
+    }
+    let Ok(runs) = parse_data_runs(&attr_bytes[runs_offset..]) else {
+        return Vec::new();
+    };
+    let mut blob: Vec<u8> = Vec::with_capacity(real_size as usize);
+    let bytes_per_cluster = bs.bytes_per_cluster();
+    let sector = bs.bytes_per_sector as usize;
+    for run in &runs {
+        let still_needed = (real_size as usize).saturating_sub(blob.len());
+        if still_needed == 0 {
+            break;
+        }
+        let run_bytes = run.cluster_count.saturating_mul(bytes_per_cluster) as usize;
+        let want = std::cmp::min(run_bytes, still_needed);
+        if let Some(start_lcn) = run.start_lcn {
+            let off = start_lcn * bytes_per_cluster;
+            let read_len = sector_aligned_read_len(want, run_bytes, sector);
+            let mut tmp = vec![0u8; read_len];
+            if vol.read_at(off, &mut tmp).is_err() {
+                return Vec::new();
+            }
+            let copy_len = want.min(tmp.len());
+            blob.extend_from_slice(&tmp[..copy_len]);
+        } else {
+            // Sparse — zero-fill.
+            blob.resize(blob.len() + want, 0);
+        }
+    }
+    parse_attribute_list_body(&blob)
+}
+
+/// Round `want` up to a multiple of `sector`, capped at `run_bytes`.
+///
+/// Raw-volume reads (`\\.\X:`) require **both** offset *and length* to
+/// be a multiple of the disk sector size, regardless of
+/// `FILE_FLAG_NO_BUFFERING`. Asking for a non-sector-aligned byte
+/// count fails with `ERROR_INVALID_PARAMETER` (87). Anywhere we read
+/// an arbitrary byte count off the volume (e.g. a non-resident
+/// `$ATTRIBUTE_LIST` blob whose `real_size` isn't a multiple of 512)
+/// we must round up, read into a slightly bigger buffer, then slice
+/// to the exact size we wanted. Capping at `run_bytes` keeps us from
+/// overshooting the current extent's allocation.
+fn sector_aligned_read_len(want: usize, run_bytes: usize, sector: usize) -> usize {
+    debug_assert!(sector > 0);
+    want.next_multiple_of(sector).min(run_bytes)
+}
+
+
+/// If this record has an `$ATTRIBUTE_LIST` and the unnamed `$DATA`
+/// lives in one of its extension records, fetch that record and
+/// parse the real size out of it. Returns `(real_size, allocated)`.
+fn read_size_from_extension(
+    record: &[u8],
+    first_attr_offset: u16,
+    bs: &BootSector,
+    mft_runs: &[DataRun],
+    vol: &VolumeHandle,
+) -> Option<(u64, u64)> {
+    let entries = read_attribute_list(record, first_attr_offset, bs, vol);
+    if entries.is_empty() {
+        return None;
+    }
+    // The size lives on the *unnamed* $DATA entry starting at VCN 0
+    // (the head of the run list). Files downloaded from the internet
+    // pick up a named $DATA stream (`Zone.Identifier`, Mark of the
+    // Web). NTFS doesn't guarantee that the unnamed stream's entry
+    // appears first, so we must filter by name_length explicitly —
+    // otherwise we follow the link to Zone.Identifier's extension,
+    // find nothing useful there, and the file ends up reported as
+    // zero bytes.
+    let head = entries
+        .iter()
+        .find(|e| {
+            e.type_code == ATTR_DATA && e.starting_vcn == 0 && e.name_length == 0
+        })?;
+
+    let offset = byte_offset_of_record(
+        head.extension_frn,
+        mft_runs,
+        bs.bytes_per_mft_record,
+        bs.bytes_per_cluster(),
+    )?;
+    let mut ext_buf = vec![0u8; bs.bytes_per_mft_record as usize];
+    vol.read_at(offset, &mut ext_buf).ok()?;
+    if &ext_buf[0..4] != b"FILE" {
+        return None;
+    }
+    let ext_header = parse_header(&ext_buf).ok()?;
+    apply_fixup(
+        &mut ext_buf,
+        ext_header.usa_offset,
+        ext_header.usa_count,
+        bs.bytes_per_sector,
+    )
+    .ok()?;
+    let data = parse_data(&ext_buf, ext_header.first_attribute_offset)?;
+    Some((data.real_size, data.allocated_size.max(data.real_size)))
 }
 
 /// BFS from the NTFS root (FRN 5), turning parsed records into a
@@ -330,3 +545,40 @@ fn build_entries(records: Vec<ParseResult>, root_path: PathBuf) -> Vec<RawEntry>
 
     entries
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sector_aligned_read_len;
+
+    #[test]
+    fn already_aligned_unchanged() {
+        assert_eq!(sector_aligned_read_len(4096, 8192, 512), 4096);
+        assert_eq!(sector_aligned_read_len(512, 4096, 512), 512);
+    }
+
+    #[test]
+    fn unaligned_rounds_up_to_sector() {
+        // The Harry Potter Prisoner of Azkaban regression case:
+        // 4736-byte $ATTRIBUTE_LIST inside an 8192-byte (2-cluster)
+        // extent on a 512-byte-sector volume. Pre-fix this failed
+        // with ERROR_INVALID_PARAMETER.
+        assert_eq!(sector_aligned_read_len(4736, 8192, 512), 5120);
+        assert_eq!(sector_aligned_read_len(100, 4096, 512), 512);
+    }
+
+    #[test]
+    fn capped_at_run_bytes() {
+        // Rounding up would exceed the extent — clamp.
+        assert_eq!(sector_aligned_read_len(4000, 4096, 512), 4096);
+        assert_eq!(sector_aligned_read_len(8000, 8192, 512), 8192);
+    }
+
+    #[test]
+    fn larger_sector_sizes() {
+        // 4K-native disks: 4096-byte sectors.
+        assert_eq!(sector_aligned_read_len(100, 16_384, 4096), 4096);
+        assert_eq!(sector_aligned_read_len(4096, 16_384, 4096), 4096);
+        assert_eq!(sector_aligned_read_len(4097, 16_384, 4096), 8192);
+    }
+}
+
