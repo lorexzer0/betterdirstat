@@ -12,7 +12,7 @@
 
 use anyhow::Result;
 use bds_bloat::{BloatReport, detect};
-use bds_scan::{BackendChoice, ProtectedPolicy, ScanOptions, scan_with};
+use bds_scan::{BackendChoice, CacheMode, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{FileNode, NodeId, ScanProgress, ScanResult};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -28,6 +28,14 @@ struct Cli {
     /// roots when elevated, else the walker.
     #[arg(long, value_enum, default_value_t = BackendArg::Auto, global = true)]
     backend: BackendArg,
+
+    /// Disable the on-disk cache (no read, no write).
+    #[arg(long, global = true)]
+    no_cache: bool,
+
+    /// Force a fresh scan but still update the cache afterwards.
+    #[arg(long, global = true, conflicts_with = "no_cache")]
+    refresh_cache: bool,
 
     #[command(subcommand)]
     cmd: Cmd,
@@ -89,30 +97,40 @@ enum Cmd {
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let backend = cli.backend.into();
+    let cache = if cli.no_cache {
+        CacheMode::Off
+    } else if cli.refresh_cache {
+        CacheMode::WriteOnly
+    } else {
+        CacheMode::ReadWrite
+    };
     match cli.cmd {
         Cmd::Scan {
             path,
             top,
             top_files,
-        } => cmd_scan(&path, backend, top, top_files),
-        Cmd::Bloat { path, per_category } => cmd_bloat(&path, backend, per_category),
+        } => cmd_scan(&path, backend, cache, top, top_files),
+        Cmd::Bloat { path, per_category } => {
+            cmd_bloat(&path, backend, cache, per_category)
+        }
         Cmd::Treemap {
             path,
             width,
             height,
             max_depth,
             json,
-        } => cmd_treemap(&path, backend, width, height, max_depth, json),
+        } => cmd_treemap(&path, backend, cache, width, height, max_depth, json),
     }
 }
 
 fn cmd_scan(
     path: &std::path::Path,
     backend: BackendChoice,
+    cache: CacheMode,
     top: usize,
     top_files: usize,
 ) -> Result<()> {
-    let result = run_scan(path, backend)?;
+    let result = run_scan(path, backend, cache)?;
 
     let total_dirs = result.nodes.iter().filter(|n| n.is_dir()).count();
     let total_files = result.nodes.len() - total_dirs;
@@ -129,9 +147,10 @@ fn cmd_scan(
 fn cmd_bloat(
     path: &std::path::Path,
     backend: BackendChoice,
+    cache: CacheMode,
     per_category: usize,
 ) -> Result<()> {
-    let result = run_scan(path, backend)?;
+    let result = run_scan(path, backend, cache)?;
     let report = detect(&result);
     print_bloat_report(&result, &report, per_category);
     Ok(())
@@ -140,12 +159,13 @@ fn cmd_bloat(
 fn cmd_treemap(
     path: &std::path::Path,
     backend: BackendChoice,
+    cache: CacheMode,
     width: f32,
     height: f32,
     max_depth: u32,
     json: bool,
 ) -> Result<()> {
-    let result = run_scan(path, backend)?;
+    let result = run_scan(path, backend, cache)?;
     let rect = Rect {
         x: 0.0,
         y: 0.0,
@@ -166,7 +186,11 @@ fn cmd_treemap(
     Ok(())
 }
 
-fn run_scan(path: &std::path::Path, backend: BackendChoice) -> Result<ScanResult> {
+fn run_scan(
+    path: &std::path::Path,
+    backend: BackendChoice,
+    cache: CacheMode,
+) -> Result<ScanResult> {
     eprintln!("scanning {} ...", path.display());
 
     // Live progress renderer: a background thread reads ScanProgress
@@ -193,12 +217,13 @@ fn run_scan(path: &std::path::Path, backend: BackendChoice) -> Result<ScanResult
     });
 
     let started = Instant::now();
-    let result = scan_with(
+    let (result, timing) = scan_with(
         path,
         &ProtectedPolicy::detect(),
-        ScanOptions {
+        &ScanOptions {
             backend,
             progress: Some(tx),
+            cache,
         },
     )?;
     // scan_with consumed our sender; with no senders left the
@@ -211,7 +236,14 @@ fn run_scan(path: &std::path::Path, backend: BackendChoice) -> Result<ScanResult
         BackendChoice::ForceWalker => "walker (forced)",
         BackendChoice::ForceMft => "mft (forced)",
     };
-    eprintln!("scanned in {elapsed:.2?} [{badge}]");
+    let cache_note = if timing.from_cache {
+        " [cache hit]"
+    } else if timing.wrote_cache {
+        " [cache written]"
+    } else {
+        ""
+    };
+    eprintln!("scanned in {elapsed:.2?} [{badge}]{cache_note}");
     Ok(result)
 }
 

@@ -17,7 +17,7 @@ use crate::attr::{
 };
 use crate::boot::{self, BootSector};
 use crate::error::NtfsError;
-use crate::ffi::{VolumeHandle, is_elevated, is_ntfs};
+use crate::ffi::{UsnJournalState, VolumeHandle, is_elevated, is_ntfs, query_usn_journal, volume_serial};
 use crate::mft::{
     DataRun, RECORD_IS_DIRECTORY, apply_fixup, parse_data_runs, parse_header,
 };
@@ -57,12 +57,24 @@ impl Default for ScanOptions {
     }
 }
 
+/// Output of a successful MFT scan, paired with the cache-relevant
+/// metadata we observed at the time.
+#[derive(Debug)]
+pub struct ScanVolumeOutcome {
+    pub scan: RawScan,
+    pub volume_serial: u64,
+    pub usn: Option<UsnJournalState>,
+}
+
 /// Scan an NTFS volume root (e.g. `C:\`) by direct MFT parsing.
 ///
 /// Returns `NtfsError::AccessDenied` if not elevated, `NotNtfs` if
 /// the volume isn't NTFS. Callers (the orchestrator in `bds-scan`)
 /// fall back to the walker on either.
-pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<RawScan, NtfsError> {
+pub fn scan_volume_root(
+    root: &Path,
+    opts: ScanOptions,
+) -> Result<ScanVolumeOutcome, NtfsError> {
     let drive_letter = volume_drive_letter(root)?;
     if !is_ntfs(drive_letter) {
         return Err(NtfsError::NotNtfs(root.to_path_buf()));
@@ -74,6 +86,11 @@ pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<RawScan, NtfsE
     }
 
     let vol = VolumeHandle::open(drive_letter)?;
+
+    // Capture cache-relevant identifiers up front, while the handle
+    // is open. These are zero-cost extra calls.
+    let serial = volume_serial(drive_letter).unwrap_or(0);
+    let usn = query_usn_journal(&vol);
 
     // 1. Boot sector at offset 0.
     let mut bs_buf = vec![0u8; 4096];
@@ -96,11 +113,15 @@ pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<RawScan, NtfsE
     // 4. Build the final RawEntry vector.
     let entries = build_entries(parsed, root.to_path_buf());
 
-    Ok(RawScan {
-        entries,
-        root_path: root.to_path_buf(),
-        errors: 0,
-        backend: ScannerBackend::Mft,
+    Ok(ScanVolumeOutcome {
+        scan: RawScan {
+            entries,
+            root_path: root.to_path_buf(),
+            errors: 0,
+            backend: ScannerBackend::Mft,
+        },
+        volume_serial: serial,
+        usn,
     })
 }
 

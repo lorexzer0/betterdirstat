@@ -25,6 +25,8 @@ use windows::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetVolumeInformationW, OPEN_EXISTING,
     ReadFile, SetFilePointerEx,
 };
+use windows::Win32::System::Ioctl::{FSCTL_QUERY_USN_JOURNAL, USN_JOURNAL_DATA_V0};
+use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::PCWSTR;
 
@@ -34,7 +36,7 @@ use windows::core::PCWSTR;
 /// raw reads against a disk. Everything outside this module sees a
 /// `read_at(&self, offset, &mut buf) -> Result<usize>` interface.
 pub struct VolumeHandle {
-    handle: HANDLE,
+    pub(crate) handle: HANDLE,
     volume_path: PathBuf,
 }
 
@@ -185,6 +187,77 @@ pub fn is_elevated() -> bool {
     let _ = unsafe { CloseHandle(token) };
 
     info_ok.is_ok() && elevation.TokenIsElevated != 0
+}
+
+/// USN-journal state for an open volume handle.
+#[derive(Debug, Clone, Copy)]
+pub struct UsnJournalState {
+    /// Stable across the journal's lifetime; changes if the journal is
+    /// deleted and recreated.
+    pub journal_id: u64,
+    /// The next USN that *will be* assigned. A scanner records this at
+    /// scan time; on a later run, USN records between this value and
+    /// the new "next USN" describe everything that changed.
+    pub next_usn: u64,
+}
+
+/// Query the USN journal on a volume handle. Returns `None` if the
+/// volume doesn't have an active journal (rare for NTFS in 2025 but
+/// theoretically possible) or the call fails.
+pub fn query_usn_journal(vol: &VolumeHandle) -> Option<UsnJournalState> {
+    let mut data = USN_JOURNAL_DATA_V0::default();
+    let mut returned: u32 = 0;
+    // SAFETY: handle is valid (RAII). data is a sized out-pointer of
+    // the expected struct type. We don't pass an OVERLAPPED.
+    let ok = unsafe {
+        DeviceIoControl(
+            vol.handle,
+            FSCTL_QUERY_USN_JOURNAL,
+            None,
+            0,
+            Some(std::ptr::from_mut::<USN_JOURNAL_DATA_V0>(&mut data).cast::<c_void>()),
+            u32::try_from(std::mem::size_of::<USN_JOURNAL_DATA_V0>()).unwrap_or(0),
+            Some(&mut returned),
+            None,
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    Some(UsnJournalState {
+        journal_id: data.UsnJournalID,
+        next_usn: data.NextUsn as u64,
+    })
+}
+
+/// Volume serial number for a drive letter via `GetVolumeInformationW`.
+/// Used as the stable cache-key component — it changes on a reformat.
+pub fn volume_serial(drive_letter: char) -> Option<u64> {
+    let upper = drive_letter.to_ascii_uppercase();
+    if !upper.is_ascii_alphabetic() {
+        return None;
+    }
+    let path = format!(r"{upper}:\");
+    let path_w: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut serial: u32 = 0;
+    // SAFETY: path_w is a valid null-terminated UTF-16 string. serial
+    // is a valid out-pointer. Other out args we don't need are None.
+    let ok = unsafe {
+        GetVolumeInformationW(
+            PCWSTR(path_w.as_ptr()),
+            None,
+            None,
+            Some(&mut serial),
+            None,
+            None,
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    // 32-bit volume serial; widen to u64 for forward-compatibility
+    // with the 64-bit serial APIs (Windows has both forms).
+    Some(u64::from(serial))
 }
 
 /// True if the given drive letter's filesystem is NTFS.

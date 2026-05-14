@@ -6,7 +6,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use bds_bloat::BloatReport;
-use bds_scan::{BackendChoice, ProtectedPolicy, ScanOptions, scan_with};
+use bds_scan::{BackendChoice, CacheMode, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{NodeId, ScanProgress, ScanResult};
 use parking_lot::RwLock;
@@ -72,12 +72,13 @@ fn scan_path(
     });
 
     let started = Instant::now();
-    let result = scan_with(
+    let (result, _timing) = scan_with(
         &path,
         &policy,
-        ScanOptions {
+        &ScanOptions {
             backend: BackendChoice::Auto,
             progress: Some(tx),
+            cache: CacheMode::ReadWrite,
         },
     )
     .map_err(|e| e.to_string())?;

@@ -1,0 +1,17 @@
+[package]
+name = "bds-cache"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Binary snapshot cache for BetterDirStat scans."
+
+[lints]
+workspace = true
+
+[dependencies]
+bds-types.workspace = true
+serde.workspace = true
+bincode.workspace = true
+zstd.workspace = true
+thiserror.workspace = true

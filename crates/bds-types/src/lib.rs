@@ -117,7 +117,7 @@ pub const NO_PARENT: u32 = u32::MAX;
 /// All scanners must emit entries in **parent-before-child** order, so
 /// that `entries[parent_idx]` is already in the arena by the time a
 /// child is appended.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RawEntry {
     /// Index into the same arena. `NO_PARENT` for the root.
     pub parent: u32,
@@ -137,7 +137,7 @@ pub struct RawEntry {
 }
 
 /// Output of a scan before tree-building.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RawScan {
     /// Flat arena. `entries[0]` is always the root.
     pub entries: Vec<RawEntry>,

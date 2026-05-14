@@ -7,6 +7,7 @@ members = [
     "crates/bds-scan",
     "crates/bds-bloat",
     "crates/bds-ntfs",
+    "crates/bds-cache",
     "crates/bds-cli",
     "src-tauri",
 ]
@@ -36,6 +37,7 @@ bds-tree = { path = "crates/bds-tree" }
 bds-scan = { path = "crates/bds-scan" }
 bds-bloat = { path = "crates/bds-bloat" }
 bds-ntfs = { path = "crates/bds-ntfs" }
+bds-cache = { path = "crates/bds-cache" }
 
 bitflags = { version = "2.6", features = ["serde"] }
 rayon = "1.10"
@@ -47,6 +49,8 @@ humansize = "2.1"
 parking_lot = "0.12"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+bincode = { version = "2.0", features = ["serde"] }
+zstd = "0.13"
 
 [workspace.dependencies.windows]
 version = "0.58"

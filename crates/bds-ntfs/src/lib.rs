@@ -29,8 +29,11 @@ mod mft;
 mod scanner;
 
 pub use error::NtfsError;
-pub use ffi::{is_elevated as is_elevated_process, is_ntfs as is_ntfs_volume};
-pub use scanner::{ScanOptions, scan_volume_root};
+pub use ffi::{
+    UsnJournalState, is_elevated as is_elevated_process, is_ntfs as is_ntfs_volume,
+    query_usn_journal, volume_serial,
+};
+pub use scanner::{ScanOptions, ScanVolumeOutcome, scan_volume_root};
 
 /// True if a path identifies an NTFS volume root (e.g. `C:\`).
 ///

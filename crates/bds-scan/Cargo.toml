@@ -14,5 +14,6 @@ bds-types.workspace = true
 bds-walk.workspace = true
 bds-tree.workspace = true
 bds-ntfs.workspace = true
+bds-cache.workspace = true
 thiserror.workspace = true
 crossbeam-channel.workspace = true
