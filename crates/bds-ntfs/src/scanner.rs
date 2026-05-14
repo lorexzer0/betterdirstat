@@ -21,9 +21,13 @@ use crate::ffi::{VolumeHandle, is_elevated, is_ntfs};
 use crate::mft::{
     DataRun, RECORD_IS_DIRECTORY, apply_fixup, parse_data_runs, parse_header,
 };
-use bds_types::{NO_PARENT, RawEntry, RawScan, ScannerBackend};
+use bds_types::{NO_PARENT, RawEntry, RawScan, ScanProgress, ScannerBackend};
+use crossbeam_channel::Sender;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 /// NTFS root directory always sits at MFT record number 5.
 const ROOT_FRN: u64 = 5;
@@ -33,11 +37,14 @@ const ROOT_FRN: u64 = 5;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x0000_0010;
 
 /// Tunables for the MFT scanner.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ScanOptions {
     /// Bytes to read from the MFT per `ReadFile` call. Bigger = fewer
     /// syscalls; smaller = lower peak RAM.
     pub chunk_bytes: u32,
+    /// Optional sink for streaming progress snapshots. Snapshots are
+    /// emitted every ~150 ms from a background ticker thread.
+    pub progress: Option<Sender<ScanProgress>>,
 }
 
 impl Default for ScanOptions {
@@ -45,6 +52,7 @@ impl Default for ScanOptions {
         // ~1 MiB → ~1024 records per syscall at 1024-byte record size.
         Self {
             chunk_bytes: 1 << 20,
+            progress: None,
         }
     }
 }
@@ -82,7 +90,8 @@ pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<RawScan, NtfsE
     //    the run list through so we can do targeted re-reads when a
     //    record carries $ATTRIBUTE_LIST and we need the real $DATA size
     //    from an extension record.
-    let parsed = parse_all_records(&vol, &bs, &mft_runs, opts.chunk_bytes)?;
+    let parsed =
+        parse_all_records(&vol, &bs, &mft_runs, opts.chunk_bytes, opts.progress)?;
 
     // 4. Build the final RawEntry vector.
     let entries = build_entries(parsed, root.to_path_buf());
@@ -166,6 +175,7 @@ fn parse_all_records(
     bs: &BootSector,
     runs: &[DataRun],
     chunk_bytes: u32,
+    progress: Option<Sender<ScanProgress>>,
 ) -> Result<Vec<ParseResult>, NtfsError> {
     let bytes_per_cluster = bs.bytes_per_cluster();
     let record_size = bs.bytes_per_mft_record as usize;
@@ -176,6 +186,12 @@ fn parse_all_records(
     let mut buf = vec![0u8; chunk_bytes];
 
     let mut out: Vec<ParseResult> = Vec::with_capacity(64_000);
+
+    // Atomic progress counters shared with the ticker. Bumped on every
+    // user-visible record we parse out.
+    let stats = Arc::new(ProgressStats::default());
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticker = progress.map(|tx| spawn_ticker(Arc::clone(&stats), Arc::clone(&stop), tx));
 
     // The MFT is a single virtual stream concatenated from `runs`.
     // Within that stream, records sit at multiples of `record_size`.
@@ -197,6 +213,7 @@ fn parse_all_records(
             }
             // Walk records inside the chunk.
             let usable = (got / record_size) * record_size;
+            let before = out.len();
             for i in (0..usable).step_by(record_size) {
                 let record_buf = &mut buf[i..i + record_size];
                 process_record(
@@ -209,12 +226,59 @@ fn parse_all_records(
                 );
                 absolute_record_index += 1;
             }
+            // Aggregate this chunk's additions in one go — cheaper than
+            // bumping atomics per record.
+            for r in &out[before..] {
+                if r.is_dir {
+                    stats.dirs_seen.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    stats.files_seen.fetch_add(1, Ordering::Relaxed);
+                    stats.bytes_seen.fetch_add(r.size, Ordering::Relaxed);
+                }
+            }
             offset += got as u64;
             bytes_left -= got as u64;
         }
     }
 
+    stop.store(true, Ordering::Relaxed);
+    if let Some(t) = ticker {
+        let _ = t.join();
+    }
+
     Ok(out)
+}
+
+#[derive(Default)]
+#[allow(clippy::struct_field_names)]
+struct ProgressStats {
+    files_seen: AtomicU64,
+    dirs_seen: AtomicU64,
+    bytes_seen: AtomicU64,
+}
+
+fn spawn_ticker(
+    stats: Arc<ProgressStats>,
+    stop: Arc<AtomicBool>,
+    tx: Sender<ScanProgress>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        loop {
+            let snap = ScanProgress {
+                files_seen: stats.files_seen.load(Ordering::Relaxed),
+                dirs_seen: stats.dirs_seen.load(Ordering::Relaxed),
+                bytes_seen: stats.bytes_seen.load(Ordering::Relaxed),
+                current_path: None,
+            };
+            if tx.send(snap).is_err() {
+                break;
+            }
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    })
 }
 
 fn process_record(

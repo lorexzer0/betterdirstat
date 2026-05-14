@@ -162,6 +162,7 @@ dependencies = [
  "bds-tree",
  "bds-types",
  "clap",
+ "crossbeam-channel",
  "humansize",
  "serde",
  "serde_json",
@@ -172,6 +173,7 @@ name = "bds-ntfs"
 version = "0.1.0"
 dependencies = [
  "bds-types",
+ "crossbeam-channel",
  "thiserror 2.0.18",
  "windows 0.58.0",
 ]
@@ -184,6 +186,7 @@ dependencies = [
  "bds-tree",
  "bds-types",
  "bds-walk",
+ "crossbeam-channel",
  "thiserror 2.0.18",
 ]
 
@@ -225,6 +228,7 @@ dependencies = [
  "bds-scan",
  "bds-tree",
  "bds-types",
+ "crossbeam-channel",
  "parking_lot",
  "serde",
  "serde_json",

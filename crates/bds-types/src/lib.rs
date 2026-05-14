@@ -158,11 +158,20 @@ pub enum ScannerBackend {
 }
 
 /// Streamed during a scan. Consumers use this for progress UI.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Fields are eventually-consistent: a scanner may emit a snapshot
+/// while another worker is still incrementing counters, so the values
+/// across multiple fields aren't atomic with respect to each other.
+/// That's fine for progress reporting.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScanProgress {
     pub files_seen: u64,
+    pub dirs_seen: u64,
     pub bytes_seen: u64,
-    pub current_dir: Option<PathBuf>,
+    /// Optional human-readable hint of where the scanner is. `None`
+    /// when the scanner doesn't cheaply know (e.g. the MFT scanner
+    /// reads records linearly, not by path).
+    pub current_path: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]

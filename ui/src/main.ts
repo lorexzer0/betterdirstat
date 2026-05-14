@@ -1,11 +1,13 @@
 import {
   type BloatReport,
+  type ScanProgress,
   type ScanSummary,
   type Tile,
   type TreemapResponse,
   getBloat,
   getTreemap,
   getTreemapFor,
+  onScanProgress,
   scanPath,
 } from "./api";
 import { Treemap, formatBytes } from "./treemap";
@@ -86,14 +88,27 @@ async function runScan(): Promise<void> {
   setStatus("scanning…");
   scanBtn.disabled = true;
   stack.length = 0;
+
+  const unlisten = await onScanProgress((p: ScanProgress) => {
+    setStatus(
+      `scanning… ${p.files_seen.toLocaleString()} files · ` +
+        `${p.dirs_seen.toLocaleString()} dirs · ` +
+        `${formatBytes(p.bytes_seen)}`,
+    );
+  });
+
   let summary: ScanSummary;
   try {
     summary = await scanPath(path);
   } catch (e) {
+    unlisten();
     setStatus(`scan failed: ${e}`, true);
     scanBtn.disabled = false;
     return;
+  } finally {
+    // Always remove the listener once the await resolves either way.
   }
+  unlisten();
   lastSummary = summary;
   setStatus(
     `${summary.file_count.toLocaleString()} files · ${summary.dir_count.toLocaleString()} dirs · ` +

@@ -6,14 +6,15 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use bds_bloat::BloatReport;
-use bds_scan::{ProtectedPolicy, scan_with_policy};
+use bds_scan::{BackendChoice, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
-use bds_types::{NodeId, ScanResult};
+use bds_types::{NodeId, ScanProgress, ScanResult};
 use parking_lot::RwLock;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
+use tauri::Emitter;
 
 /// Shared scan state — the most recent scan result is cached so the
 /// frontend can re-layout the treemap on resize without rescanning.
@@ -51,13 +52,36 @@ struct TreemapResponse {
 
 #[tauri::command]
 fn scan_path(
+    app: tauri::AppHandle,
     path: String,
     state: tauri::State<'_, AppState>,
 ) -> Result<ScanSummary, String> {
     let path = PathBuf::from(path);
     let policy = ProtectedPolicy::detect();
+
+    // Live progress: scanner threads send snapshots through this
+    // channel; a relay thread re-emits them as `scan-progress` events
+    // to the frontend. Channel closes when scan_with returns and the
+    // sender drops, ending the relay.
+    let (tx, rx) = crossbeam_channel::unbounded::<ScanProgress>();
+    let app_for_relay = app.clone();
+    let relay = std::thread::spawn(move || {
+        for p in rx {
+            let _ = app_for_relay.emit("scan-progress", &p);
+        }
+    });
+
     let started = Instant::now();
-    let result = scan_with_policy(&path, &policy).map_err(|e| e.to_string())?;
+    let result = scan_with(
+        &path,
+        &policy,
+        ScanOptions {
+            backend: BackendChoice::Auto,
+            progress: Some(tx),
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let _ = relay.join();
 
     let dir_count = result.nodes.iter().filter(|n| n.is_dir()).count() as u64;
     let file_count = (result.nodes.len() as u64).saturating_sub(dir_count);

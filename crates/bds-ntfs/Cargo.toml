@@ -35,6 +35,7 @@ ref_as_ptr = "allow"
 [dependencies]
 bds-types.workspace = true
 thiserror.workspace = true
+crossbeam-channel.workspace = true
 
 [dependencies.windows]
 version = "0.58"

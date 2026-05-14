@@ -14,9 +14,10 @@ use anyhow::Result;
 use bds_bloat::{BloatReport, detect};
 use bds_scan::{BackendChoice, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
-use bds_types::{FileNode, NodeId, ScanResult};
+use bds_types::{FileNode, NodeId, ScanProgress, ScanResult};
 use clap::{Parser, Subcommand, ValueEnum};
 use humansize::{BINARY, format_size};
+use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -167,8 +168,43 @@ fn cmd_treemap(
 
 fn run_scan(path: &std::path::Path, backend: BackendChoice) -> Result<ScanResult> {
     eprintln!("scanning {} ...", path.display());
+
+    // Live progress renderer: a background thread reads ScanProgress
+    // snapshots off the channel and overwrites a single status line
+    // on stderr. When `scan_with` returns, our copy of the sender
+    // drops; the channel closes and the renderer exits.
+    let (tx, rx) = crossbeam_channel::unbounded::<ScanProgress>();
+    let renderer = std::thread::spawn(move || {
+        let mut got_any = false;
+        for p in rx {
+            got_any = true;
+            let _ = write!(
+                std::io::stderr(),
+                "\r  files={:>9}  dirs={:>7}  {:>12}  ",
+                p.files_seen,
+                p.dirs_seen,
+                format_size(p.bytes_seen, BINARY),
+            );
+            let _ = std::io::stderr().flush();
+        }
+        if got_any {
+            eprintln!();
+        }
+    });
+
     let started = Instant::now();
-    let result = scan_with(path, &ProtectedPolicy::detect(), ScanOptions { backend })?;
+    let result = scan_with(
+        path,
+        &ProtectedPolicy::detect(),
+        ScanOptions {
+            backend,
+            progress: Some(tx),
+        },
+    )?;
+    // scan_with consumed our sender; with no senders left the
+    // channel closes and the renderer thread finishes.
+    let _ = renderer.join();
+
     let elapsed = started.elapsed();
     let badge = match backend {
         BackendChoice::Auto => "auto",

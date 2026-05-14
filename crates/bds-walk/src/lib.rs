@@ -17,12 +17,14 @@
 
 #![allow(clippy::cast_possible_truncation)] // u32 indices are intentional
 
-use bds_types::{NO_PARENT, RawEntry, RawScan, ScanError, ScannerBackend};
+use bds_types::{NO_PARENT, RawEntry, RawScan, ScanError, ScanProgress, ScannerBackend};
+use crossbeam_channel::Sender;
 use parking_lot::Mutex;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 // Win32 file-attribute constants we care about. Inlined to avoid
 // pulling the `windows` crate into the build for these few values.
@@ -32,10 +34,29 @@ const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
 struct State {
     entries: Mutex<Vec<RawEntry>>,
     errors: AtomicU64,
+    files_seen: AtomicU64,
+    dirs_seen: AtomicU64,
+    bytes_seen: AtomicU64,
 }
 
 /// Walk `root` recursively. Returns flat entries with parent indices.
 pub fn walk(root: &Path) -> Result<RawScan, ScanError> {
+    walk_with_progress(root, None)
+}
+
+/// Walk `root` with optional progress reporting.
+///
+/// When `progress` is `Some`, a background ticker thread emits a
+/// [`ScanProgress`] snapshot roughly every 150 ms. The channel is the
+/// sole means of progress reporting; the worker threads themselves
+/// only bump atomic counters (zero contention beyond that). When the
+/// scan finishes the ticker emits one final snapshot and exits, after
+/// which all clones of `progress` held internally are dropped — the
+/// caller's receiver then sees the channel close.
+pub fn walk_with_progress(
+    root: &Path,
+    progress: Option<Sender<ScanProgress>>,
+) -> Result<RawScan, ScanError> {
     let canonical = canonicalize(root)?;
     let meta = std::fs::metadata(&canonical).map_err(ScanError::Io)?;
     if !meta.is_dir() {
@@ -59,7 +80,15 @@ pub fn walk(root: &Path) -> Result<RawScan, ScanError> {
     let state = Arc::new(State {
         entries: Mutex::new(vec![root_entry]),
         errors: AtomicU64::new(0),
+        files_seen: AtomicU64::new(0),
+        dirs_seen: AtomicU64::new(0),
+        bytes_seen: AtomicU64::new(0),
     });
+
+    // Optional progress ticker. The thread keeps a clone of the
+    // sender; it exits when stop is set OR the receiver disconnects.
+    let stop = Arc::new(AtomicBool::new(false));
+    let ticker = progress.map(|tx| spawn_ticker(Arc::clone(&state), Arc::clone(&stop), tx));
 
     {
         let st = Arc::clone(&state);
@@ -67,6 +96,13 @@ pub fn walk(root: &Path) -> Result<RawScan, ScanError> {
         rayon::scope(move |s| {
             s.spawn(move |sc| process_dir(sc, &st, 0, &start));
         });
+    }
+
+    // Stop the ticker after the scan completes and join it so the
+    // final snapshot is observable before we return.
+    stop.store(true, Ordering::Relaxed);
+    if let Some(t) = ticker {
+        let _ = t.join();
     }
 
     // All scope tasks have joined; nothing else holds Arc<State>.
@@ -121,6 +157,15 @@ fn process_dir(scope: &rayon::Scope<'_>, state: &Arc<State>, parent_idx: u32, di
             attrs,
             mtime_filetime: meta.last_write_time(),
         });
+
+        // Progress counters. Relaxed is fine — the ticker reads
+        // these eventually-consistently for human-facing UI.
+        if is_dir {
+            state.dirs_seen.fetch_add(1, Ordering::Relaxed);
+        } else {
+            state.files_seen.fetch_add(1, Ordering::Relaxed);
+            state.bytes_seen.fetch_add(size, Ordering::Relaxed);
+        }
     }
 
     // Append the whole batch under one lock acquisition. Indices are
@@ -139,6 +184,33 @@ fn process_dir(scope: &rayon::Scope<'_>, state: &Arc<State>, parent_idx: u32, di
         let st = Arc::clone(state);
         scope.spawn(move |sc| process_dir(sc, &st, child_idx, &child_path));
     }
+}
+
+/// Spawn the ticker thread that emits a [`ScanProgress`] snapshot every
+/// ~150 ms. Exits when `stop` is set or the receiver drops.
+fn spawn_ticker(
+    state: Arc<State>,
+    stop: Arc<AtomicBool>,
+    tx: Sender<ScanProgress>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        loop {
+            let snap = ScanProgress {
+                files_seen: state.files_seen.load(Ordering::Relaxed),
+                dirs_seen: state.dirs_seen.load(Ordering::Relaxed),
+                bytes_seen: state.bytes_seen.load(Ordering::Relaxed),
+                current_path: None,
+            };
+            if tx.send(snap).is_err() {
+                // Receiver disconnected — caller doesn't care anymore.
+                break;
+            }
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    })
 }
 
 fn canonicalize(p: &Path) -> Result<PathBuf, ScanError> {

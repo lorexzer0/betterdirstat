@@ -7,15 +7,20 @@
 
 pub mod protected;
 
-use bds_types::{ScanError, ScanResult};
+use bds_types::{ScanError, ScanProgress, ScanResult};
+use crossbeam_channel::Sender;
 use std::path::Path;
 
 pub use protected::ProtectedPolicy;
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     /// Override automatic backend selection.
     pub backend: BackendChoice,
+    /// Optional sink for live progress snapshots (one every ~150 ms
+    /// during the scan, plus one final snapshot before the backend
+    /// returns).
+    pub progress: Option<Sender<ScanProgress>>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -59,24 +64,33 @@ pub fn scan_with(
 
 fn run_scanner(root: &Path, opts: ScanOptions) -> Result<bds_types::RawScan, ScanError> {
     match opts.backend {
-        BackendChoice::ForceWalker => bds_walk::walk(root),
-        BackendChoice::ForceMft => mft_scan(root).map_err(|e| map_ntfs_error(&e)),
+        BackendChoice::ForceWalker => bds_walk::walk_with_progress(root, opts.progress),
+        BackendChoice::ForceMft => mft_scan(root, opts.progress).map_err(|e| map_ntfs_error(&e)),
         BackendChoice::Auto => {
             // Try MFT if eligible; on any failure, fall back to walker.
-            // Silent fallback — the walker handles every case the MFT
-            // scanner refuses (non-NTFS, not elevated, malformed volume).
+            // The walker re-uses the same progress sender, so the caller
+            // sees a clean handoff with no need to recreate channels.
             if bds_ntfs::looks_like_volume_root(root)
-                && let Ok(scan) = mft_scan(root)
+                && let Ok(scan) = mft_scan(root, opts.progress.clone())
             {
                 return Ok(scan);
             }
-            bds_walk::walk(root)
+            bds_walk::walk_with_progress(root, opts.progress)
         }
     }
 }
 
-fn mft_scan(root: &Path) -> Result<bds_types::RawScan, bds_ntfs::NtfsError> {
-    bds_ntfs::scan_volume_root(root, bds_ntfs::ScanOptions::default())
+fn mft_scan(
+    root: &Path,
+    progress: Option<Sender<ScanProgress>>,
+) -> Result<bds_types::RawScan, bds_ntfs::NtfsError> {
+    bds_ntfs::scan_volume_root(
+        root,
+        bds_ntfs::ScanOptions {
+            progress,
+            ..bds_ntfs::ScanOptions::default()
+        },
+    )
 }
 
 fn map_ntfs_error(e: &bds_ntfs::NtfsError) -> ScanError {
@@ -143,6 +157,7 @@ mod tests {
             &ProtectedPolicy::detect(),
             ScanOptions {
                 backend: BackendChoice::ForceWalker,
+                ..ScanOptions::default()
             },
         )
         .unwrap();
@@ -158,6 +173,7 @@ mod tests {
             &ProtectedPolicy::detect(),
             ScanOptions {
                 backend: BackendChoice::ForceMft,
+                ..ScanOptions::default()
             },
         );
         assert!(r.is_err(), "force MFT on a subdir should error");

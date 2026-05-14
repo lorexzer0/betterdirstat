@@ -3,6 +3,21 @@
 // touches this module.
 
 import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+export interface ScanProgress {
+  files_seen: number;
+  dirs_seen: number;
+  bytes_seen: number;
+  current_path: string | null;
+}
+
+/** Subscribe to live progress while a scan runs. Returns an unlisten fn. */
+export function onScanProgress(
+  handler: (p: ScanProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<ScanProgress>("scan-progress", (e) => handler(e.payload));
+}
 
 export interface ScanSummary {
   root_path: string;
