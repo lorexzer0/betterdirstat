@@ -53,9 +53,35 @@ function updateTooltip(t: Tile | null, x: number, y: number): void {
   ];
   if (t.is_protected) lines.push(`<span class="protected">protected</span>`);
   tooltip.innerHTML = lines.join("<br>");
+
+  // Position offscreen first so we can measure the rendered size
+  // without flashing the old position. innerHTML may have changed
+  // the dimensions; offsetWidth/Height require the element to be
+  // in the layout, so we leave `hidden` cleared and rely on the
+  // offscreen left/top to keep it invisible during measurement.
   tooltip.hidden = false;
-  tooltip.style.left = `${x + 14}px`;
-  tooltip.style.top = `${y + 14}px`;
+  tooltip.style.left = "-9999px";
+  tooltip.style.top = "-9999px";
+
+  const margin = 14;
+  const edge = 4;
+  const tw = tooltip.offsetWidth;
+  const th = tooltip.offsetHeight;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+
+  // Default bottom-right of the cursor; flip when overflow would
+  // hide content. Clamp to the viewport so the tooltip never
+  // disappears off the top-left either.
+  let left = x + margin;
+  let top = y + margin;
+  if (left + tw > vw - edge) left = x - tw - margin;
+  if (top + th > vh - edge) top = y - th - margin;
+  left = Math.max(edge, Math.min(left, vw - tw - edge));
+  top = Math.max(edge, Math.min(top, vh - th - edge));
+
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
 }
 
 async function refreshTreemap(): Promise<void> {
