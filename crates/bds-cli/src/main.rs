@@ -1,47 +1,146 @@
-//! BetterDirStat CLI driver (M1).
+//! BetterDirStat CLI driver.
 //!
-//! Validates the scanner pipeline end-to-end. Will likely stay around
-//! as a dev tool even after the GUI ships.
+//! Three subcommands:
+//!
+//! - `bds scan <path>`     — top-N summary (M1 behavior).
+//! - `bds bloat <path>`    — Bloat Hunter categorization.
+//! - `bds treemap <path>`  — squarified treemap, plain or `--json`.
+//!
+//! Will likely stay around as a dev tool even after the GUI ships.
 
 #![allow(clippy::cast_possible_truncation)] // u32 node indices are intentional
 
 use anyhow::Result;
+use bds_bloat::{BloatReport, detect};
 use bds_scan::scan;
-use bds_types::{FileNode, NodeId};
-use clap::Parser;
+use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
+use bds_types::{FileNode, NodeId, ScanResult};
+use clap::{Parser, Subcommand};
 use humansize::{BINARY, format_size};
 use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Parser, Debug)]
 #[command(name = "bds", version, about = "BetterDirStat — fast, safe disk-usage scanner")]
-struct Args {
-    /// Directory to scan.
-    path: PathBuf,
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
 
-    /// Show the top N entries at the scan root.
-    #[arg(short, long, default_value_t = 20)]
-    top: usize,
-
-    /// Also show the top N largest files anywhere in the tree.
-    /// Set to 0 to disable.
-    #[arg(short = 'f', long, default_value_t = 10)]
-    top_files: usize,
+#[derive(Subcommand, Debug)]
+enum Cmd {
+    /// Scan a directory and print the top-N entries plus a global summary.
+    Scan {
+        path: PathBuf,
+        /// Show the top N entries at the scan root.
+        #[arg(short, long, default_value_t = 20)]
+        top: usize,
+        /// Also show the top N largest files anywhere in the tree.
+        #[arg(short = 'f', long, default_value_t = 10)]
+        top_files: usize,
+    },
+    /// Scan and report Bloat Hunter findings (node_modules, target/, etc.).
+    Bloat {
+        path: PathBuf,
+        /// Per category, show up to this many largest matches.
+        #[arg(long, default_value_t = 5)]
+        per_category: usize,
+    },
+    /// Scan and print the squarified-treemap layout.
+    Treemap {
+        path: PathBuf,
+        #[arg(long, default_value_t = 1600.0)]
+        width: f32,
+        #[arg(long, default_value_t = 900.0)]
+        height: f32,
+        #[arg(long, default_value_t = 4)]
+        max_depth: u32,
+        /// Emit JSON instead of a text table. Schema matches what the
+        /// Tauri frontend expects.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let cli = Cli::parse();
+    match cli.cmd {
+        Cmd::Scan {
+            path,
+            top,
+            top_files,
+        } => cmd_scan(&path, top, top_files),
+        Cmd::Bloat { path, per_category } => cmd_bloat(&path, per_category),
+        Cmd::Treemap {
+            path,
+            width,
+            height,
+            max_depth,
+            json,
+        } => cmd_treemap(&path, width, height, max_depth, json),
+    }
+}
 
-    eprintln!("scanning {} ...", args.path.display());
-    let started = Instant::now();
-    let result = scan(&args.path)?;
-    let elapsed = started.elapsed();
+fn cmd_scan(path: &std::path::Path, top: usize, top_files: usize) -> Result<()> {
+    let result = run_scan(path)?;
 
     let total_dirs = result.nodes.iter().filter(|n| n.is_dir()).count();
     let total_files = result.nodes.len() - total_dirs;
-    // The root itself counts as a dir, but isn't "inside" the scan.
     let dirs_under_root = total_dirs.saturating_sub(1);
 
+    print_summary(&result, total_files, dirs_under_root);
+    print_top_at_root(&result, top);
+    if top_files > 0 {
+        print_top_files(&result, top_files);
+    }
+    Ok(())
+}
+
+fn cmd_bloat(path: &std::path::Path, per_category: usize) -> Result<()> {
+    let result = run_scan(path)?;
+    let report = detect(&result);
+    print_bloat_report(&result, &report, per_category);
+    Ok(())
+}
+
+fn cmd_treemap(
+    path: &std::path::Path,
+    width: f32,
+    height: f32,
+    max_depth: u32,
+    json: bool,
+) -> Result<()> {
+    let result = run_scan(path)?;
+    let rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: width,
+        h: height,
+    };
+    let opts = LayoutOpts {
+        max_depth,
+        min_pixels: 4.0,
+        padding: 1.0,
+    };
+    let tiles = squarify(&result, result.root_id(), rect, &opts);
+    if json {
+        print_treemap_json(&result, &tiles)?;
+    } else {
+        print_treemap_text(&result, &tiles);
+    }
+    Ok(())
+}
+
+fn run_scan(path: &std::path::Path) -> Result<ScanResult> {
+    eprintln!("scanning {} ...", path.display());
+    let started = Instant::now();
+    let result = scan(path)?;
+    let elapsed = started.elapsed();
+    eprintln!("scanned in {elapsed:.2?}");
+    Ok(result)
+}
+
+fn print_summary(result: &ScanResult, total_files: usize, dirs_under_root: usize) {
     println!();
     println!("root:     {}", result.root_path.display());
     println!("size:     {}", format_size(result.root().size_bytes, BINARY));
@@ -51,18 +150,9 @@ fn main() -> Result<()> {
         "errors:   {} (paths skipped — usually permission denied)",
         result.errors
     );
-    println!("elapsed:  {elapsed:.2?}");
-
-    print_top_at_root(&result, args.top);
-
-    if args.top_files > 0 {
-        print_top_files(&result, args.top_files);
-    }
-
-    Ok(())
 }
 
-fn print_top_at_root(result: &bds_types::ScanResult, limit: usize) {
+fn print_top_at_root(result: &ScanResult, limit: usize) {
     let mut kids: Vec<(NodeId, &FileNode)> = result.children(result.root_id()).collect();
     kids.sort_by(|a, b| b.1.size_bytes.cmp(&a.1.size_bytes));
 
@@ -81,7 +171,7 @@ fn print_top_at_root(result: &bds_types::ScanResult, limit: usize) {
     }
 }
 
-fn print_top_files(result: &bds_types::ScanResult, limit: usize) {
+fn print_top_files(result: &ScanResult, limit: usize) {
     let mut files: Vec<(NodeId, &FileNode)> = result
         .nodes
         .iter()
@@ -106,6 +196,118 @@ fn print_top_files(result: &bds_types::ScanResult, limit: usize) {
     }
 }
 
+fn print_bloat_report(result: &ScanResult, report: &BloatReport, per_category: usize) {
+    println!();
+    println!("root:           {}", result.root_path.display());
+    println!(
+        "total reclaim:  {}",
+        format_size(report.total_bytes, BINARY)
+    );
+    if report.categories.is_empty() {
+        println!();
+        println!("no bloat categories matched.");
+        return;
+    }
+
+    for cat in &report.categories {
+        let lock = if cat.bulk_select_ok {
+            "       "
+        } else {
+            "[OS]   "
+        };
+        println!();
+        println!(
+            "{} {} — {} ({} matches)",
+            lock,
+            cat.display_name,
+            format_size(cat.total_bytes, BINARY),
+            cat.matches.len(),
+        );
+        println!("        {}", cat.description);
+        if let Some(hint) = cat.alternative_hint {
+            println!("        ↳ {hint}");
+        }
+        for (i, m) in cat.matches.iter().take(per_category).enumerate() {
+            println!(
+                "          {:>2}. {:>12}  {}",
+                i + 1,
+                format_size(m.size_bytes, BINARY),
+                m.path.display()
+            );
+        }
+        if cat.matches.len() > per_category {
+            println!(
+                "          ... and {} more",
+                cat.matches.len() - per_category
+            );
+        }
+    }
+}
+
+fn print_treemap_text(result: &ScanResult, tiles: &[Tile]) {
+    println!();
+    println!("{} tiles laid out", tiles.len());
+    println!("depth  node        x        y        w        h  path");
+    for t in tiles.iter().take(40) {
+        let path = result.path_of(t.node);
+        println!(
+            "{:>5} {:>5} {:>8.1} {:>8.1} {:>8.1} {:>8.1}  {}",
+            t.depth,
+            t.node.0,
+            t.rect.x,
+            t.rect.y,
+            t.rect.w,
+            t.rect.h,
+            path.display()
+        );
+    }
+    if tiles.len() > 40 {
+        println!("... ({} more)", tiles.len() - 40);
+    }
+}
+
+#[derive(serde::Serialize)]
+struct TreemapJson<'a> {
+    root_path: String,
+    tiles: Vec<TileDto<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct TileDto<'a> {
+    node: u32,
+    depth: u32,
+    rect: Rect,
+    name: &'a str,
+    size_bytes: u64,
+    is_dir: bool,
+    is_protected: bool,
+}
+
+fn print_treemap_json(result: &ScanResult, tiles: &[Tile]) -> Result<()> {
+    let dtos: Vec<TileDto<'_>> = tiles
+        .iter()
+        .map(|t| {
+            let node = &result.nodes[t.node.index()];
+            TileDto {
+                node: t.node.0,
+                depth: t.depth,
+                rect: t.rect,
+                name: node.name.as_ref(),
+                size_bytes: node.size_bytes,
+                is_dir: node.is_dir(),
+                is_protected: node.is_protected(),
+            }
+        })
+        .collect();
+    let out = TreemapJson {
+        root_path: result.root_path.to_string_lossy().into_owned(),
+        tiles: dtos,
+    };
+    let json = serde_json::to_string_pretty(&out)?;
+    println!("{json}");
+    Ok(())
+}
+
 fn tag(n: &FileNode) -> &'static str {
     if n.is_protected() {
         "[PROTECTED]"
@@ -117,9 +319,5 @@ fn tag(n: &FileNode) -> &'static str {
 }
 
 fn kind(n: &FileNode) -> &'static str {
-    if n.is_dir() {
-        "<DIR>"
-    } else {
-        "     "
-    }
+    if n.is_dir() { "<DIR>" } else { "     " }
 }

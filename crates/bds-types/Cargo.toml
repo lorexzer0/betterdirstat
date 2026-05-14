@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 bitflags.workspace = true
 thiserror.workspace = true
+serde.workspace = true

@@ -16,6 +16,8 @@
 
 #![allow(clippy::cast_possible_truncation)] // u32 indices are intentional
 
+pub mod layout;
+
 use bds_types::{FileFlags, FileNode, NodeId, ScanResult};
 use bds_walk::{NO_PARENT, RawEntry, WalkOutput};
 use std::path::{Path, PathBuf};

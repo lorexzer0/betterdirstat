@@ -1,0 +1,214 @@
+import {
+  type BloatReport,
+  type ScanSummary,
+  type Tile,
+  type TreemapResponse,
+  getBloat,
+  getTreemap,
+  getTreemapFor,
+  scanPath,
+} from "./api";
+import { Treemap, formatBytes } from "./treemap";
+import "./styles.css";
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string): T => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} missing`);
+  return el as T;
+};
+
+const pathInput = $<HTMLInputElement>("path-input");
+const scanBtn = $<HTMLButtonElement>("scan-btn");
+const bloatBtn = $<HTMLButtonElement>("bloat-btn");
+const statusEl = $("status");
+const canvas = $<HTMLCanvasElement>("treemap");
+const tooltip = $("tooltip");
+const breadcrumbs = $("breadcrumbs");
+const bloatPanel = $("bloat-panel");
+const bloatTotal = $("bloat-total");
+const bloatList = $("bloat-list");
+
+// Drill-down stack: most recent on top. Each entry is the node we
+// drilled INTO (so the topbar of breadcrumbs is current location).
+type Crumb = { node: number; name: string; rootPath: string };
+const stack: Crumb[] = [];
+let currentRootPath = "";
+let lastSummary: ScanSummary | null = null;
+
+const tm = new Treemap(canvas, {
+  onHover: (tile, x, y) => updateTooltip(tile, x, y),
+  onDrillInto: (tile) => drillInto(tile),
+});
+
+function updateTooltip(t: Tile | null, x: number, y: number): void {
+  if (!t) {
+    tooltip.hidden = true;
+    return;
+  }
+  const lines = [
+    `<strong>${escapeHtml(t.name)}</strong>`,
+    `${formatBytes(t.size_bytes)}${t.is_dir ? " · dir" : ""}`,
+  ];
+  if (t.is_protected) lines.push(`<span class="protected">protected</span>`);
+  tooltip.innerHTML = lines.join("<br>");
+  tooltip.hidden = false;
+  tooltip.style.left = `${x + 14}px`;
+  tooltip.style.top = `${y + 14}px`;
+}
+
+async function refreshTreemap(): Promise<void> {
+  tm.resize();
+  const { w, h } = tm.cssSize();
+  if (w < 4 || h < 4) return;
+  let resp: TreemapResponse;
+  try {
+    if (stack.length === 0) {
+      resp = await getTreemap(w, h, 6);
+    } else {
+      const top = stack[stack.length - 1]!;
+      resp = await getTreemapFor(top.node, w, h, 6);
+    }
+  } catch (e) {
+    setStatus(`treemap failed: ${e}`, true);
+    return;
+  }
+  currentRootPath = resp.root_path;
+  tm.setTiles(resp.tiles);
+  renderBreadcrumbs();
+}
+
+async function runScan(): Promise<void> {
+  const path = pathInput.value.trim();
+  if (!path) {
+    setStatus("enter a path", true);
+    return;
+  }
+  setStatus("scanning…");
+  scanBtn.disabled = true;
+  stack.length = 0;
+  let summary: ScanSummary;
+  try {
+    summary = await scanPath(path);
+  } catch (e) {
+    setStatus(`scan failed: ${e}`, true);
+    scanBtn.disabled = false;
+    return;
+  }
+  lastSummary = summary;
+  setStatus(
+    `${summary.file_count.toLocaleString()} files · ${summary.dir_count.toLocaleString()} dirs · ` +
+      `${formatBytes(summary.total_size_bytes)} · ${summary.elapsed_ms} ms` +
+      (summary.errors > 0 ? ` · ${summary.errors} skipped` : ""),
+  );
+  await refreshTreemap();
+  if (!bloatPanel.hidden) {
+    await refreshBloat();
+  }
+  scanBtn.disabled = false;
+}
+
+function drillInto(t: Tile): void {
+  stack.push({ node: t.node, name: t.name, rootPath: t.name });
+  void refreshTreemap();
+}
+
+function popTo(idx: number): void {
+  stack.length = idx;
+  void refreshTreemap();
+}
+
+function renderBreadcrumbs(): void {
+  const parts: string[] = [];
+  parts.push(
+    `<button class="crumb" data-idx="0">${escapeHtml(lastSummary?.root_path ?? currentRootPath)}</button>`,
+  );
+  for (let i = 0; i < stack.length; i++) {
+    parts.push("<span class='sep'>›</span>");
+    parts.push(
+      `<button class="crumb" data-idx="${i + 1}">${escapeHtml(stack[i]!.name)}</button>`,
+    );
+  }
+  breadcrumbs.innerHTML = parts.join("");
+  for (const btn of breadcrumbs.querySelectorAll<HTMLButtonElement>(".crumb")) {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset["idx"] ?? 0);
+      popTo(idx);
+    });
+  }
+}
+
+async function refreshBloat(): Promise<void> {
+  let report: BloatReport;
+  try {
+    report = await getBloat();
+  } catch (e) {
+    bloatList.innerHTML = `<p class="error">${escapeHtml(String(e))}</p>`;
+    return;
+  }
+  bloatTotal.textContent = `total reclaimable: ${formatBytes(report.total_bytes)}`;
+  if (report.categories.length === 0) {
+    bloatList.innerHTML = "<p class='muted'>no bloat detected here.</p>";
+    return;
+  }
+  const html = report.categories
+    .map((cat) => {
+      const matches = cat.matches
+        .slice(0, 5)
+        .map(
+          (m) =>
+            `<li><span class='size'>${formatBytes(m.size_bytes)}</span> ${escapeHtml(m.path)}</li>`,
+        )
+        .join("");
+      const more =
+        cat.matches.length > 5
+          ? `<li class='more'>… and ${cat.matches.length - 5} more</li>`
+          : "";
+      const lock = cat.bulk_select_ok
+        ? ""
+        : `<span class='os-tag' title='${escapeHtml(cat.alternative_hint ?? "")}'>OS tool</span>`;
+      return `
+        <section class="cat">
+          <header>
+            <span class="name">${escapeHtml(cat.display_name)}</span>
+            <span class="total">${formatBytes(cat.total_bytes)}</span>
+            ${lock}
+          </header>
+          <p class="desc">${escapeHtml(cat.description)}</p>
+          ${cat.alternative_hint ? `<p class="hint">${escapeHtml(cat.alternative_hint)}</p>` : ""}
+          <ul>${matches}${more}</ul>
+        </section>
+      `;
+    })
+    .join("");
+  bloatList.innerHTML = html;
+}
+
+function setStatus(msg: string, isError = false): void {
+  statusEl.textContent = msg;
+  statusEl.classList.toggle("error", isError);
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+scanBtn.addEventListener("click", () => void runScan());
+pathInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void runScan();
+});
+bloatBtn.addEventListener("click", async () => {
+  bloatPanel.hidden = !bloatPanel.hidden;
+  bloatBtn.classList.toggle("active", !bloatPanel.hidden);
+  if (!bloatPanel.hidden && lastSummary) {
+    await refreshBloat();
+  }
+});
+
+new ResizeObserver(() => void refreshTreemap()).observe(canvas);
+
+// Convenience: pre-fill with D:\Transport so it's one click to validate.
+pathInput.value = "D:\\Transport";

@@ -5,7 +5,9 @@ members = [
     "crates/bds-walk",
     "crates/bds-tree",
     "crates/bds-scan",
+    "crates/bds-bloat",
     "crates/bds-cli",
+    "src-tauri",
 ]
 
 [workspace.package]
@@ -31,8 +33,9 @@ bds-types = { path = "crates/bds-types" }
 bds-walk = { path = "crates/bds-walk" }
 bds-tree = { path = "crates/bds-tree" }
 bds-scan = { path = "crates/bds-scan" }
+bds-bloat = { path = "crates/bds-bloat" }
 
-bitflags = "2.6"
+bitflags = { version = "2.6", features = ["serde"] }
 rayon = "1.10"
 crossbeam-channel = "0.5"
 thiserror = "2.0"
@@ -40,6 +43,8 @@ anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
 humansize = "2.1"
 parking_lot = "0.12"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [workspace.dependencies.windows]
 version = "0.58"

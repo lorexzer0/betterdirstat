@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 bds-types.workspace = true
 bds-walk.workspace = true
+serde.workspace = true

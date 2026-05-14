@@ -7,7 +7,9 @@ Cargo.lock.bak
 *.exe
 !/scripts/*.exe
 
-# Tauri build artifacts (later milestones)
+# Tauri / frontend build artifacts
 /src-tauri/target/
-/ui/node_modules/
+/src-tauri/gen/
+node_modules/
+**/node_modules/
 /ui/dist/

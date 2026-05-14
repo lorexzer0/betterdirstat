@@ -5,6 +5,7 @@
 //! belong here.
 
 use bitflags::bitflags;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Index into the flat node arena.
@@ -12,7 +13,8 @@ use std::path::PathBuf;
 /// `u32` not `usize`: we want compact 4-byte indices so the per-node
 /// struct stays small. A `u32` indexes ~4.3 billion files, which is
 /// more than the NTFS-volume MFT-record limit (2^32 - 1).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 #[repr(transparent)]
 pub struct NodeId(pub u32);
 
@@ -40,7 +42,7 @@ bitflags! {
     /// in `bds-scan`), not a Windows attribute. The rest are mirrors of
     /// Win32 file attributes that matter for visualization or safety
     /// decisions.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
     pub struct FileFlags: u32 {
         const IS_DIR        = 1 << 0;
         const IS_REPARSE    = 1 << 1;
@@ -65,7 +67,7 @@ bitflags! {
 /// `allocated_bytes` is the on-disk size (cluster-rounded, accounts for
 /// compression and sparseness). The treemap uses `allocated_bytes`
 /// because that's what actually consumes disk space.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileNode {
     /// Filename only (not full path). Path is reconstructed by walking
     /// parents. Saves enormous memory on real disks.
@@ -106,7 +108,7 @@ impl FileNode {
 }
 
 /// Streamed during a scan. Consumers use this for progress UI.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScanProgress {
     pub files_seen: u64,
     pub bytes_seen: u64,

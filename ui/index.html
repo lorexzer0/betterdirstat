@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>BetterDirStat</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <span class="brand">BetterDirStat</span>
+        <input
+          id="path-input"
+          type="text"
+          placeholder="C:\Users\you  —  drag a folder here or type a path"
+          spellcheck="false"
+        />
+        <button id="scan-btn">Scan</button>
+        <button id="bloat-btn" class="ghost">Bloat Hunter</button>
+        <span id="status" class="status"></span>
+      </header>
+      <main>
+        <div id="canvas-wrap">
+          <div id="breadcrumbs"></div>
+          <canvas id="treemap" tabindex="0"></canvas>
+          <div id="tooltip" class="tooltip" hidden></div>
+        </div>
+        <aside id="bloat-panel" hidden>
+          <h2>Bloat Hunter</h2>
+          <div id="bloat-total" class="bloat-total"></div>
+          <div id="bloat-list"></div>
+        </aside>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
