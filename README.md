@@ -42,7 +42,7 @@ Requirements: Rust 1.94+, Node 20+, pnpm.
 
 ```powershell
 pnpm install
-pnpm --dir src-tauri tauri build
+pnpm tauri build
 ```
 
 Outputs land in `target/release/`.

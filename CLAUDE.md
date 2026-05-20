@@ -43,7 +43,7 @@ cargo test --workspace
 pnpm --dir ui build       # tsc + vite
 
 # full release bundle
-pnpm --dir src-tauri tauri build
+pnpm tauri build
 ```
 
 ## Conventions

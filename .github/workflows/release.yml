@@ -52,7 +52,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build Tauri bundle
-        run: pnpm --dir src-tauri tauri build
+        run: pnpm tauri build
 
       - name: Collect artifacts
         shell: pwsh
