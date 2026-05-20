@@ -1,26 +1,84 @@
 # BetterDirStat
 
-A fast, safe Windows disk-usage analyzer. Modern replacement for WinDirStat.
+A fast, safe, modern Windows disk-usage analyzer. Open-source replacement for
+WinDirStat.
 
-**Status:** under construction (M1: scanner + CLI). Not yet usable.
+![status](https://img.shields.io/badge/status-alpha-orange)
+![platform](https://img.shields.io/badge/platform-Windows-blue)
+![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-green)
 
-## Goals
+## Mission
 
-- **Fast.** MFT/USN-journal scanning on NTFS — full SSD in seconds, not minutes.
-- **Safe by construction.** The scanner cannot write. Opens every handle with `GENERIC_READ` only. Every crate but the tiny NTFS FFI sliver has `#![forbid(unsafe_code)]`.
-- **Honest about deletes.** When a delete feature lands (M5), system-owned paths (`C:\Windows`, `C:\Program Files`, `C:\ProgramData`, volume-root system files) are tagged at scan time and physically cannot be selected for deletion. Default destination is the Recycle Bin.
-- **Pretty.** Tauri + canvas-rendered squarified treemap.
+WinDirStat works but is slow, ugly, and old. BetterDirStat aims to be the tool
+you actually *want* to open when your C: drive is full:
+
+- **Fast.** Reads the NTFS MFT directly when run elevated — a full disk in
+  seconds, not minutes. Falls back to a parallel walker otherwise.
+- **Safe by construction.** Every crate is `#![forbid(unsafe_code)]` except
+  two narrow FFI slivers (`bds-ntfs`, `bds-delete`). Every scanned-volume
+  handle is opened `GENERIC_READ` only. A FSCTL allowlist makes destructive
+  IOCTLs a compile error.
+- **Honest about deletes.** System paths are tagged at scan time and *cannot*
+  be selected for deletion in the UI. Deletes go through a five-check
+  validation pipeline and land in the Recycle Bin by default. Every action
+  is logged to `%LOCALAPPDATA%\BetterDirStat\delete.log`.
+- **Pretty.** Tauri + canvas-rendered squarified treemap, dark mode, instant
+  rescans via a USN-journal delta + binary cache.
+
+## Install
+
+Grab the latest [release](../../releases) and run either:
+
+- `BetterDirStat_x64-setup.exe` (NSIS installer)
+- `BetterDirStat_x64_en-US.msi` (MSI installer)
+- or just the portable `betterdirstat.exe`
+
+For the fast MFT backend, launch elevated. The app shows a "Restart as admin"
+banner if it can speed things up by re-launching.
+
+## Build from source
+
+Requirements: Rust 1.94+, Node 20+, pnpm.
+
+```powershell
+pnpm install
+pnpm --dir src-tauri tauri build
+```
+
+Outputs land in `target/release/`.
 
 ## Safety model
 
-See [`docs/SAFETY.md`](docs/SAFETY.md) (TBD) for the full story. Short version:
+1. Workspace-wide `#![forbid(unsafe_code)]`. Only `bds-ntfs` (MFT reads) and
+   `bds-delete` (COM `IFileOperation`) opt out, with the unsafe surface tightly
+   scoped within each.
+2. Read-only access masks (`GENERIC_READ`) on every volume handle.
+3. FSCTL allowlist — `LOCK_VOLUME`, `IOCTL_DISK_SET_*` etc. won't compile.
+4. The only on-disk writes go into `%LOCALAPPDATA%\BetterDirStat\` (cache +
+   audit log).
+5. Delete pipeline runs five mandatory checks (canonicalize → protected-prefix
+   → drive-root sanity → reparse-traversal → confirm) before any file is
+   touched. Protected nodes are tagged at scan time; the UI refuses to even
+   queue them.
 
-1. `#![forbid(unsafe_code)]` on every crate except `bds-ntfs`.
-2. Read-only access masks on every scanned-volume handle.
-3. An allowlist of NTFS FSCTLs — anything else is a compile error.
-4. Writes happen only inside `%LOCALAPPDATA%\BetterDirStat\`.
-5. The delete pipeline runs five mandatory checks (canonicalization, protected-prefix, drive-root sanity, reparse-point traversal, user confirm) before any file is touched.
+## Layout
+
+```
+crates/
+  bds-types     pure data types
+  bds-walk      parallel directory walker (safe fallback)
+  bds-ntfs      MFT reader (unsafe FFI, GENERIC_READ only)
+  bds-scan      backend selection + scan orchestration
+  bds-tree      squarified treemap layout
+  bds-bloat     "bloat hunter" heuristics
+  bds-cache     binary cache + USN-delta rescans
+  bds-delete    Recycle-Bin deletes (unsafe COM, 5-check validate)
+  bds-cli       headless CLI
+src-tauri/      desktop shell + IPC commands
+ui/             TypeScript + Vite frontend
+```
 
 ## License
 
-MIT OR Apache-2.0 at your option.
+Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) at
+your option.
