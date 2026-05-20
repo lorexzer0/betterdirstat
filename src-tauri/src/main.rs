@@ -6,6 +6,10 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use bds_bloat::BloatReport;
+use bds_delete::{
+    DeleteCandidate, DeleteDestination, DeleteOutcome, DeletePlan, exec as delete_exec,
+    validate as delete_validate,
+};
 use bds_scan::{BackendChoice, CacheMode, ProtectedPolicy, ScanOptions, scan_with};
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{NodeId, ScanProgress, ScanResult, ScannerBackend};
@@ -302,6 +306,96 @@ fn get_treemap_for(
     })
 }
 
+/// Build a [`DeletePlan`] from the current scan + a list of node ids
+/// the user has selected. Runs the full five-check validation; the
+/// UI shows the result in a confirm dialog before calling `perform_delete`.
+#[tauri::command]
+fn preview_delete(
+    nodes: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<DeletePlan, String> {
+    let scan = state
+        .last
+        .read()
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "no scan result available; call scan_path first".to_string())?;
+
+    let candidates = build_candidates(&scan, &nodes)?;
+    let policy = ProtectedPolicy::detect();
+    delete_validate::validate(&candidates, DeleteDestination::RecycleBin, |p| {
+        policy.is_protected(p)
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Validate (again) and actually delete. Re-validates from scratch so
+/// a stale or malicious preview can't bypass safety.
+#[tauri::command]
+async fn perform_delete(
+    nodes: Vec<u32>,
+    state: tauri::State<'_, AppState>,
+) -> Result<DeleteOutcome, String> {
+    let scan = state
+        .last
+        .read()
+        .as_ref()
+        .cloned()
+        .ok_or_else(|| "no scan result available; call scan_path first".to_string())?;
+    let candidates = build_candidates(&scan, &nodes)?;
+    let policy = ProtectedPolicy::detect();
+
+    // COM apartment + the actual IFileOperation::PerformOperations
+    // call are blocking; run them on a worker thread to keep the
+    // main thread free for the webview.
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        let plan = delete_validate::validate(
+            &candidates,
+            DeleteDestination::RecycleBin,
+            |p| policy.is_protected(p),
+        )
+        .map_err(|e| e.to_string())?;
+        delete_exec::execute(&plan).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("delete task panicked: {e}"))??;
+
+    Ok(outcome)
+}
+
+fn build_candidates(
+    scan: &ScanResult,
+    nodes: &[u32],
+) -> Result<Vec<DeleteCandidate>, String> {
+    if nodes.is_empty() {
+        return Err("no nodes selected".to_string());
+    }
+    let mut out = Vec::with_capacity(nodes.len());
+    for &raw in nodes {
+        let id = NodeId(raw);
+        let node = scan
+            .get(id)
+            .ok_or_else(|| format!("unknown node id {raw}"))?;
+        if node.is_protected() {
+            // Belt-and-suspenders — the UI must already be refusing to
+            // select these, but the backend re-checks regardless.
+            return Err(format!(
+                "refusing to delete protected node: {}",
+                node.name
+            ));
+        }
+        if id == scan.root_id() {
+            return Err("refusing to delete the scan root".to_string());
+        }
+        out.push(DeleteCandidate {
+            path: scan.path_of(id),
+            size_hint: node.size_bytes,
+            is_dir_hint: node.is_dir(),
+        });
+    }
+    Ok(out)
+}
+
 #[tauri::command]
 fn get_bloat(state: tauri::State<'_, AppState>) -> Result<BloatReport, String> {
     let result = {
@@ -323,6 +417,8 @@ fn main() {
             get_bloat,
             get_privileges,
             restart_as_admin,
+            preview_delete,
+            perform_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

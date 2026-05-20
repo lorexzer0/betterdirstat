@@ -10,6 +10,8 @@ import type { Tile } from "./api";
 export interface TreemapEventHandlers {
   onHover(tile: Tile | null, clientX: number, clientY: number): void;
   onDrillInto(tile: Tile): void;
+  onToggleSelect(tile: Tile): void;
+  onSelectOnly(tile: Tile): void;
 }
 
 export class Treemap {
@@ -17,6 +19,7 @@ export class Treemap {
   private readonly ctx: CanvasRenderingContext2D;
   private tiles: Tile[] = [];
   private hovered: Tile | null = null;
+  private selection: Set<number> = new Set();
   private dpr = 1;
 
   constructor(
@@ -31,6 +34,11 @@ export class Treemap {
     canvas.addEventListener("mousemove", (e) => this.onMouseMove(e));
     canvas.addEventListener("mouseleave", () => this.onMouseLeave());
     canvas.addEventListener("click", (e) => this.onClick(e));
+  }
+
+  setSelection(ids: Set<number>): void {
+    this.selection = new Set(ids);
+    this.draw();
   }
 
   /** Returns the current size of the *canvas* in CSS pixels. */
@@ -66,9 +74,23 @@ export class Treemap {
     for (const t of sorted) {
       this.drawTile(t);
     }
+    // Selection outlines on top of all fills.
+    for (const t of this.tiles) {
+      if (this.selection.has(t.node)) {
+        this.drawSelectionOutline(t);
+      }
+    }
     if (this.hovered) {
       this.drawHoverOutline(this.hovered);
     }
+  }
+
+  private drawSelectionOutline(t: Tile): void {
+    const { ctx } = this;
+    const { rect } = t;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.95)";
+    ctx.strokeRect(rect.x + 1, rect.y + 1, Math.max(0, rect.w - 2), Math.max(0, rect.h - 2));
   }
 
   private drawTile(t: Tile): void {
@@ -152,8 +174,25 @@ export class Treemap {
 
   private onClick(e: MouseEvent): void {
     const t = this.hitTest(e.offsetX, e.offsetY);
-    if (t && t.is_dir) {
+    if (!t) return;
+    if (t.is_protected) {
+      // Protected tiles are visually hatched + ignored by selection.
+      // Treat the click as a no-op so the user can't even queue one
+      // up for deletion. Drilling into a protected dir is still fine.
+      if (t.is_dir && !e.ctrlKey) this.handlers.onDrillInto(t);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+Click → toggle in selection (multi-select).
+      this.handlers.onToggleSelect(t);
+      return;
+    }
+    if (t.is_dir) {
+      // Bare click on a dir = drill in (existing behavior).
       this.handlers.onDrillInto(t);
+    } else {
+      // Bare click on a file = select that one (replaces selection).
+      this.handlers.onSelectOnly(t);
     }
   }
 

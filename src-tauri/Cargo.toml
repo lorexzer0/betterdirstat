@@ -35,6 +35,7 @@ bds-scan.workspace = true
 bds-tree.workspace = true
 bds-bloat.workspace = true
 bds-ntfs.workspace = true
+bds-delete.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 anyhow.workspace = true

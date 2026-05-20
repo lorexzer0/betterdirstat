@@ -315,3 +315,97 @@ main {
 .error {
   color: var(--danger);
 }
+
+button.danger {
+  background: var(--danger);
+  color: white;
+}
+button.danger:hover {
+  background: #dc2626;
+}
+
+.selection-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  z-index: 50;
+}
+.selection-bar[hidden] {
+  display: none;
+}
+#selection-summary {
+  color: var(--text);
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(2, 6, 23, 0.65);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.modal[hidden] {
+  display: none;
+}
+.modal-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 20px 22px;
+  width: min(540px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+}
+.modal-card h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.confirm-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+  background: var(--panel-2);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  max-height: 220px;
+  border: 1px solid var(--border);
+}
+.confirm-list li {
+  padding: 2px 0;
+  word-break: break-all;
+  color: var(--muted);
+}
+.confirm-list .size {
+  color: var(--text);
+  display: inline-block;
+  min-width: 80px;
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+.small {
+  font-size: 11px;
+}

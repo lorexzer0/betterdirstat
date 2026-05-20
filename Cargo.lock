@@ -180,6 +180,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bds-delete"
+version = "0.1.0"
+dependencies = [
+ "bds-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "bds-ntfs"
 version = "0.1.0"
 dependencies = [
@@ -237,6 +248,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bds-bloat",
+ "bds-delete",
  "bds-ntfs",
  "bds-scan",
  "bds-tree",

@@ -113,3 +113,29 @@ export function getTreemapFor(
 export function getBloat(): Promise<BloatReport> {
   return invoke("get_bloat");
 }
+
+export interface DeleteItem {
+  original_path: string;
+  canonical_path: string;
+  size_bytes: number;
+  is_dir: boolean;
+}
+
+export interface DeletePlan {
+  items: DeleteItem[];
+  destination: "RecycleBin";
+}
+
+export interface DeleteOutcome {
+  succeeded: boolean;
+  bytes_reclaimed: number;
+  items_processed: number;
+}
+
+export function previewDelete(nodes: number[]): Promise<DeletePlan> {
+  return invoke("preview_delete", { nodes });
+}
+
+export function performDelete(nodes: number[]): Promise<DeleteOutcome> {
+  return invoke("perform_delete", { nodes });
+}

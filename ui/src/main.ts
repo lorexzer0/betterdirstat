@@ -1,5 +1,6 @@
 import {
   type BloatReport,
+  type DeletePlan,
   type ScanProgress,
   type ScanSummary,
   type Tile,
@@ -8,6 +9,8 @@ import {
   getTreemap,
   getTreemapFor,
   onScanProgress,
+  performDelete,
+  previewDelete,
   restartAsAdmin,
   scanPath,
 } from "./api";
@@ -48,6 +51,22 @@ const breadcrumbs = $("breadcrumbs");
 const bloatPanel = $("bloat-panel");
 const bloatTotal = $("bloat-total");
 const bloatList = $("bloat-list");
+const selectionBar = $("selection-bar");
+const selectionSummary = $("selection-summary");
+const deleteBtn = $<HTMLButtonElement>("delete-btn");
+const clearSelectionBtn = $<HTMLButtonElement>("clear-selection-btn");
+const confirmModal = $("confirm-modal");
+const confirmSummary = $("confirm-summary");
+const confirmList = $("confirm-list");
+const confirmOk = $<HTMLButtonElement>("confirm-ok");
+const confirmCancel = $<HTMLButtonElement>("confirm-cancel");
+
+// Selection state — set of NodeId.
+const selection = new Set<number>();
+// Map node id → tile so the selection bar can show size totals from
+// the most recent treemap layout (the only place we have sizes per
+// node on the frontend).
+let nodeIndex: Map<number, Tile> = new Map();
 
 // Drill-down stack: most recent on top. Each entry is the node we
 // drilled INTO (so the topbar of breadcrumbs is current location).
@@ -59,7 +78,97 @@ let lastSummary: ScanSummary | null = null;
 const tm = new Treemap(canvas, {
   onHover: (tile, x, y) => updateTooltip(tile, x, y),
   onDrillInto: (tile) => drillInto(tile),
+  onToggleSelect: (tile) => {
+    if (selection.has(tile.node)) selection.delete(tile.node);
+    else selection.add(tile.node);
+    syncSelection();
+  },
+  onSelectOnly: (tile) => {
+    selection.clear();
+    selection.add(tile.node);
+    syncSelection();
+  },
 });
+
+function syncSelection(): void {
+  tm.setSelection(selection);
+  if (selection.size === 0) {
+    selectionBar.hidden = true;
+    return;
+  }
+  let totalBytes = 0;
+  for (const id of selection) {
+    totalBytes += nodeIndex.get(id)?.size_bytes ?? 0;
+  }
+  selectionSummary.textContent =
+    `${selection.size} selected · ${formatBytes(totalBytes)}`;
+  selectionBar.hidden = false;
+}
+
+clearSelectionBtn.addEventListener("click", () => {
+  selection.clear();
+  syncSelection();
+});
+
+deleteBtn.addEventListener("click", () => void openConfirmModal());
+confirmCancel.addEventListener("click", () => {
+  confirmModal.hidden = true;
+});
+confirmModal.addEventListener("click", (e) => {
+  // Click on backdrop closes; click inside the card doesn't.
+  if (e.target === confirmModal) confirmModal.hidden = true;
+});
+
+async function openConfirmModal(): Promise<void> {
+  if (selection.size === 0) return;
+  deleteBtn.disabled = true;
+  let plan: DeletePlan;
+  try {
+    plan = await previewDelete([...selection]);
+  } catch (e) {
+    setStatus(`delete preview failed: ${e}`, true);
+    deleteBtn.disabled = false;
+    return;
+  }
+  deleteBtn.disabled = false;
+  const total = plan.items.reduce((acc, i) => acc + i.size_bytes, 0);
+  confirmSummary.textContent =
+    `Moving ${plan.items.length} item${plan.items.length === 1 ? "" : "s"} ` +
+    `to the Recycle Bin · ${formatBytes(total)}`;
+  confirmList.innerHTML = plan.items
+    .map(
+      (i) =>
+        `<li><span class="size">${formatBytes(i.size_bytes)}</span> ${escapeHtml(i.canonical_path)}</li>`,
+    )
+    .join("");
+  confirmModal.hidden = false;
+
+  // Single-shot handler — re-bind each open so we capture the right
+  // `plan` for this confirmation.
+  const handler = async () => {
+    confirmOk.removeEventListener("click", handler);
+    confirmOk.disabled = true;
+    setStatus("deleting…");
+    try {
+      const outcome = await performDelete([...selection]);
+      confirmModal.hidden = true;
+      selection.clear();
+      syncSelection();
+      setStatus(
+        `freed ${formatBytes(outcome.bytes_reclaimed)} ` +
+          `(${outcome.items_processed} item${outcome.items_processed === 1 ? "" : "s"})`,
+      );
+      // Refresh the current view — the cache + USN-delta path makes
+      // this nearly instant.
+      if (pathInput.value.trim()) await runScan();
+    } catch (e) {
+      setStatus(`delete failed: ${e}`, true);
+    } finally {
+      confirmOk.disabled = false;
+    }
+  };
+  confirmOk.addEventListener("click", handler);
+}
 
 function updateTooltip(t: Tile | null, x: number, y: number): void {
   if (!t) {
@@ -121,6 +230,15 @@ async function refreshTreemap(): Promise<void> {
   }
   currentRootPath = resp.root_path;
   tm.setTiles(resp.tiles);
+  // Rebuild node-id → tile map for selection-summary size lookups.
+  nodeIndex = new Map();
+  for (const t of resp.tiles) {
+    nodeIndex.set(t.node, t);
+  }
+  // Selection survives layout changes (drill-down etc.). Push it
+  // back through the treemap so outlines re-render.
+  tm.setSelection(selection);
+  syncSelection();
   renderBreadcrumbs();
 }
 

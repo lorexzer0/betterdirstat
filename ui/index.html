@@ -30,6 +30,27 @@
           <div id="breadcrumbs"></div>
           <canvas id="treemap" tabindex="0"></canvas>
           <div id="tooltip" class="tooltip" hidden></div>
+          <div id="selection-bar" class="selection-bar" hidden>
+            <span id="selection-summary"></span>
+            <button id="delete-btn" class="danger">Move to Recycle Bin</button>
+            <button id="clear-selection-btn" class="ghost">Clear</button>
+          </div>
+        </div>
+
+        <div id="confirm-modal" class="modal" hidden>
+          <div class="modal-card">
+            <h2>Move to Recycle Bin?</h2>
+            <p id="confirm-summary" class="muted"></p>
+            <ul id="confirm-list" class="confirm-list"></ul>
+            <p class="muted small">
+              Items go to the Recycle Bin — you can restore them from there.
+              Protected system paths can't be selected.
+            </p>
+            <div class="modal-actions">
+              <button id="confirm-cancel" class="ghost">Cancel</button>
+              <button id="confirm-ok" class="danger">Move to Recycle Bin</button>
+            </div>
+          </div>
         </div>
         <aside id="bloat-panel" hidden>
           <h2>Bloat Hunter</h2>

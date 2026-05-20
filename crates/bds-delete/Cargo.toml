@@ -1,0 +1,43 @@
+[package]
+name = "bds-delete"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The only crate in BetterDirStat allowed to delete files — Recycle-Bin-first IFileOperation with a five-check safety pipeline."
+
+# IMPORTANT: like bds-ntfs, this crate intentionally opts out of the
+# workspace `unsafe_code = forbid` because it needs FFI (COM init
+# + IFileOperation). The unsafe surface is tightly scoped to the
+# `exec` module; everything else (validate, audit) is safe Rust.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+doc_markdown = "allow"
+missing_panics_doc = "allow"
+cast_possible_truncation = "allow"
+cast_possible_wrap = "allow"
+cast_sign_loss = "allow"
+
+[dependencies]
+bds-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_SystemServices",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+]

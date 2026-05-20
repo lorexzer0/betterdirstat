@@ -8,6 +8,7 @@ members = [
     "crates/bds-bloat",
     "crates/bds-ntfs",
     "crates/bds-cache",
+    "crates/bds-delete",
     "crates/bds-cli",
     "src-tauri",
 ]
@@ -38,6 +39,7 @@ bds-scan = { path = "crates/bds-scan" }
 bds-bloat = { path = "crates/bds-bloat" }
 bds-ntfs = { path = "crates/bds-ntfs" }
 bds-cache = { path = "crates/bds-cache" }
+bds-delete = { path = "crates/bds-delete" }
 
 bitflags = { version = "2.6", features = ["serde"] }
 rayon = "1.10"
