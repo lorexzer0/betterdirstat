@@ -283,7 +283,12 @@ mod tests {
         let out = walk(&root).expect("walk ok");
 
         // 1 root + 2 files + 1 dir + 1 file + 1 dir + 1 file = 7 entries
-        assert_eq!(out.entries.len(), 7, "expected 7 entries, got {}", out.entries.len());
+        assert_eq!(
+            out.entries.len(),
+            7,
+            "expected 7 entries, got {}",
+            out.entries.len()
+        );
         assert_eq!(out.errors, 0);
 
         let total_file_bytes: u64 = out.entries.iter().map(|e| e.size).sum();

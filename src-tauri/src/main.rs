@@ -214,9 +214,10 @@ fn get_treemap(
 ) -> Result<TreemapResponse, String> {
     let result = {
         let guard = state.last.read();
-        guard.as_ref().cloned().ok_or_else(|| {
-            "no scan result available; call scan_path first".to_string()
-        })?
+        guard
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "no scan result available; call scan_path first".to_string())?
     };
     let rect = Rect {
         x: 0.0,
@@ -263,9 +264,10 @@ fn get_treemap_for(
 ) -> Result<TreemapResponse, String> {
     let result = {
         let guard = state.last.read();
-        guard.as_ref().cloned().ok_or_else(|| {
-            "no scan result available; call scan_path first".to_string()
-        })?
+        guard
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "no scan result available; call scan_path first".to_string())?
     };
     let target = NodeId(node);
     if result.get(target).is_none() {
@@ -349,11 +351,9 @@ async fn perform_delete(
     // call are blocking; run them on a worker thread to keep the
     // main thread free for the webview.
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let plan = delete_validate::validate(
-            &candidates,
-            DeleteDestination::RecycleBin,
-            |p| policy.is_protected(p),
-        )
+        let plan = delete_validate::validate(&candidates, DeleteDestination::RecycleBin, |p| {
+            policy.is_protected(p)
+        })
         .map_err(|e| e.to_string())?;
         delete_exec::execute(&plan).map_err(|e| e.to_string())
     })
@@ -363,10 +363,7 @@ async fn perform_delete(
     Ok(outcome)
 }
 
-fn build_candidates(
-    scan: &ScanResult,
-    nodes: &[u32],
-) -> Result<Vec<DeleteCandidate>, String> {
+fn build_candidates(scan: &ScanResult, nodes: &[u32]) -> Result<Vec<DeleteCandidate>, String> {
     if nodes.is_empty() {
         return Err("no nodes selected".to_string());
     }
@@ -379,10 +376,7 @@ fn build_candidates(
         if node.is_protected() {
             // Belt-and-suspenders — the UI must already be refusing to
             // select these, but the backend re-checks regardless.
-            return Err(format!(
-                "refusing to delete protected node: {}",
-                node.name
-            ));
+            return Err(format!("refusing to delete protected node: {}", node.name));
         }
         if id == scan.root_id() {
             return Err("refusing to delete the scan root".to_string());
@@ -400,9 +394,10 @@ fn build_candidates(
 fn get_bloat(state: tauri::State<'_, AppState>) -> Result<BloatReport, String> {
     let result = {
         let guard = state.last.read();
-        guard.as_ref().cloned().ok_or_else(|| {
-            "no scan result available; call scan_path first".to_string()
-        })?
+        guard
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "no scan result available; call scan_path first".to_string())?
     };
     Ok(bds_bloat::detect(&result))
 }

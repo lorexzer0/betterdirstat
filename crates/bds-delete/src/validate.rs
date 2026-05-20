@@ -109,7 +109,11 @@ fn validate_one(
 /// Canonicalize a path via `GetFinalPathNameByHandleW`. Returns a
 /// `PathBuf` with the `\\?\` long-path prefix stripped.
 pub(crate) fn canonicalize(path: &Path) -> Result<PathBuf, DeleteError> {
-    let path_w: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let path_w: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: path_w is a valid null-terminated UTF-16 string. We
     // request read-only access with backup-semantics (lets us open
     // directories too) and share everything so we never block another
@@ -151,7 +155,11 @@ pub(crate) fn canonicalize(path: &Path) -> Result<PathBuf, DeleteError> {
     // buffer asks the API how many code units we need (including
     // the null terminator).
     let needed = unsafe {
-        GetFinalPathNameByHandleW(handle, &mut [], GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0))
+        GetFinalPathNameByHandleW(
+            handle,
+            &mut [],
+            GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0),
+        )
     };
     if needed == 0 {
         // SAFETY: handle was just obtained from CreateFileW.
@@ -164,7 +172,11 @@ pub(crate) fn canonicalize(path: &Path) -> Result<PathBuf, DeleteError> {
     let mut buf = vec![0u16; needed as usize];
     // SAFETY: handle is still open; buf is correctly sized.
     let written = unsafe {
-        GetFinalPathNameByHandleW(handle, &mut buf, GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0))
+        GetFinalPathNameByHandleW(
+            handle,
+            &mut buf,
+            GETFINALPATHNAMEBYHANDLE_FLAGS(FILE_NAME_NORMALIZED.0 | VOLUME_NAME_DOS.0),
+        )
     };
     // SAFETY: same handle we created above; CloseHandle is the
     // matching destructor.
@@ -176,7 +188,9 @@ pub(crate) fn canonicalize(path: &Path) -> Result<PathBuf, DeleteError> {
         });
     }
 
-    let mut s = OsString::from_wide(&buf[..written as usize]).to_string_lossy().into_owned();
+    let mut s = OsString::from_wide(&buf[..written as usize])
+        .to_string_lossy()
+        .into_owned();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
         s = format!(r"\\{rest}");
     } else if let Some(rest) = s.strip_prefix(r"\\?\") {
@@ -206,7 +220,11 @@ fn any_ancestor_is_reparse_point(path: &Path) -> bool {
 }
 
 fn has_reparse_attr(p: &Path) -> bool {
-    let path_w: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let path_w: Vec<u16> = p
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     // SAFETY: path_w is a valid null-terminated UTF-16 string.
     let attrs = unsafe { GetFileAttributesW(PCWSTR(path_w.as_ptr())) };
     if attrs == u32::MAX {

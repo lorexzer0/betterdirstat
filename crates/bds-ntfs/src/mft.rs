@@ -187,12 +187,17 @@ mod tests {
         // After fixup, last 2 bytes of each sector should hold the originals.
         let mut buf = vec![0u8; 1024];
         // Pretend USA is at offset 42:
-        buf[42] = 0xAA; buf[43] = 0xBB;  // magic
-        buf[44] = 0x11; buf[45] = 0x22;  // sector 0 original
-        buf[46] = 0x33; buf[47] = 0x44;  // sector 1 original
+        buf[42] = 0xAA;
+        buf[43] = 0xBB; // magic
+        buf[44] = 0x11;
+        buf[45] = 0x22; // sector 0 original
+        buf[46] = 0x33;
+        buf[47] = 0x44; // sector 1 original
         // Magic placed at sector boundaries:
-        buf[510] = 0xAA; buf[511] = 0xBB; // end of sector 0
-        buf[1022] = 0xAA; buf[1023] = 0xBB; // end of sector 1
+        buf[510] = 0xAA;
+        buf[511] = 0xBB; // end of sector 0
+        buf[1022] = 0xAA;
+        buf[1023] = 0xBB; // end of sector 1
 
         apply_fixup(&mut buf, 42, 3, 512).unwrap();
 
@@ -205,10 +210,13 @@ mod tests {
     #[test]
     fn fixup_detects_torn_write() {
         let mut buf = vec![0u8; 1024];
-        buf[42] = 0xAA; buf[43] = 0xBB;
-        buf[510] = 0xAA; buf[511] = 0xBB;
+        buf[42] = 0xAA;
+        buf[43] = 0xBB;
+        buf[510] = 0xAA;
+        buf[511] = 0xBB;
         // Sector 1 magic missing — should fail.
-        buf[1022] = 0x00; buf[1023] = 0x00;
+        buf[1022] = 0x00;
+        buf[1023] = 0x00;
         apply_fixup(&mut buf, 42, 3, 512).unwrap_err();
     }
 
@@ -229,11 +237,7 @@ mod tests {
         // Offsets are signed and *relative*. Use 2-byte signed: -10 = 0xFFF6 LE.
         // First hdr: 0x21 (off 2 bytes, len 1 byte). len=5. off bytes = 0x64,0x00 → 100.
         // Second hdr: 0x22 (off 2 bytes, len 2 bytes). len = 0x03,0x00 → 3. off = 0xF6,0xFF → -10.
-        let bytes: [u8; 11] = [
-            0x21, 5, 0x64, 0x00,
-            0x22, 0x03, 0x00, 0xF6, 0xFF,
-            0, 0,
-        ];
+        let bytes: [u8; 11] = [0x21, 5, 0x64, 0x00, 0x22, 0x03, 0x00, 0xF6, 0xFF, 0, 0];
         let runs = parse_data_runs(&bytes).unwrap();
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0].cluster_count, 5);

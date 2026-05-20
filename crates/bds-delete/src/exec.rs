@@ -40,9 +40,7 @@ pub fn execute(plan: &DeletePlan) -> Result<DeleteOutcome, DeleteError> {
     // SAFETY: per-thread COM init. Pair with CoUninitialize before
     // returning. We're on a worker thread (Tauri's spawn_blocking
     // wraps us), so this thread does no other COM work.
-    let hr = unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
-    };
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
     // S_OK (0), S_FALSE (1) and RPC_E_CHANGED_MODE are all "we're
     // already initialized in a compatible mode" — fine to proceed.
     // Other failures need to bail before any other COM call.
@@ -92,10 +90,11 @@ fn execute_inner(plan: &DeletePlan) -> Result<DeleteOutcome, DeleteError> {
     };
     // SAFETY: `op` is a valid IFileOperation from CoCreateInstance.
     unsafe {
-        op.SetOperationFlags(flags).map_err(|e| DeleteError::Windows {
-            context: "SetOperationFlags",
-            source: std::io::Error::from_raw_os_error(e.code().0),
-        })?;
+        op.SetOperationFlags(flags)
+            .map_err(|e| DeleteError::Windows {
+                context: "SetOperationFlags",
+                source: std::io::Error::from_raw_os_error(e.code().0),
+            })?;
     }
 
     // Queue up every item. We hold each IShellItem in `items` so they
@@ -111,22 +110,21 @@ fn execute_inner(plan: &DeletePlan) -> Result<DeleteOutcome, DeleteError> {
             .chain(std::iter::once(0))
             .collect();
         // SAFETY: path_w is a valid null-terminated UTF-16 string.
-        let item: IShellItem = match unsafe {
-            SHCreateItemFromParsingName(PCWSTR(path_w.as_ptr()), None)
-        } {
-            Ok(i) => i,
-            Err(e) => {
-                // One bad item: log it, skip — the rest still go.
-                let _ = append(&AuditEntry {
-                    timestamp: now_iso8601(),
-                    canonical_path: &it.canonical_path,
-                    size_bytes: it.size_bytes,
-                    destination,
-                    result: format!("error: shell-item: {e}"),
-                });
-                continue;
-            }
-        };
+        let item: IShellItem =
+            match unsafe { SHCreateItemFromParsingName(PCWSTR(path_w.as_ptr()), None) } {
+                Ok(i) => i,
+                Err(e) => {
+                    // One bad item: log it, skip — the rest still go.
+                    let _ = append(&AuditEntry {
+                        timestamp: now_iso8601(),
+                        canonical_path: &it.canonical_path,
+                        size_bytes: it.size_bytes,
+                        destination,
+                        result: format!("error: shell-item: {e}"),
+                    });
+                    continue;
+                }
+            };
         // SAFETY: `op` and `item` are valid COM pointers.
         match unsafe { op.DeleteItem(&item, None) } {
             Ok(()) => {

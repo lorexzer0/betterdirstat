@@ -167,9 +167,7 @@ fn classify(result: &ScanResult, id: NodeId, node: &bds_types::FileNode) -> Opti
         }
     } else {
         // File rules.
-        if name.eq_ignore_ascii_case("hiberfil.sys")
-            && is_direct_child_of_volume_root(result, id)
-        {
+        if name.eq_ignore_ascii_case("hiberfil.sys") && is_direct_child_of_volume_root(result, id) {
             return Some(BloatKind::HibernationFile);
         }
     }

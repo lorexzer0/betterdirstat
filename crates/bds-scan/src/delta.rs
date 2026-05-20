@@ -85,8 +85,7 @@ pub fn apply(scan: RawScan, records: &[UsnRecord], reader: &MftReader) -> DeltaR
             continue;
         }
 
-        let creates_or_renames =
-            rec.reason & (USN_REASON_FILE_CREATE | USN_REASON_RENAME_NEW_NAME);
+        let creates_or_renames = rec.reason & (USN_REASON_FILE_CREATE | USN_REASON_RENAME_NEW_NAME);
         if creates_or_renames != 0 {
             try_apply_create_or_update(rec.frn, &mut entries, &mut frn_to_idx, reader, &mut added)
                 .unwrap_or_else(|| deferred_inserts.push(rec.frn));

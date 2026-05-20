@@ -351,7 +351,8 @@ mod tests {
         attr[23] = 0;
 
         // body @ offset body_offset_in_attr
-        let body = &mut attr[body_offset_in_attr as usize..body_offset_in_attr as usize + body_size];
+        let body =
+            &mut attr[body_offset_in_attr as usize..body_offset_in_attr as usize + body_size];
         body[0..8].copy_from_slice(&parent_frn.to_le_bytes());
         body[40..48].copy_from_slice(&100u64.to_le_bytes()); // alloc hint
         body[48..56].copy_from_slice(&90u64.to_le_bytes()); // real hint
@@ -391,10 +392,8 @@ mod tests {
         let dos = build_record_with_filename("HELLO~1.TXT", 2, 5);
         let dos_first = le_u16(&dos[20..22]) as usize;
         let dos_len = le_u32(&dos[dos_first + 4..dos_first + 8]) as usize;
-        record[cursor..cursor + dos_len]
-            .copy_from_slice(&dos[dos_first..dos_first + dos_len]);
-        record[cursor + dos_len..cursor + dos_len + 4]
-            .copy_from_slice(&ATTR_END.to_le_bytes());
+        record[cursor..cursor + dos_len].copy_from_slice(&dos[dos_first..dos_first + dos_len]);
+        record[cursor + dos_len..cursor + dos_len + 4].copy_from_slice(&ATTR_END.to_le_bytes());
 
         let best = pick_best_file_name(&record, first_off).unwrap();
         assert_eq!(best.name, "Hello.txt");

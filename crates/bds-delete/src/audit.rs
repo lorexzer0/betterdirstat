@@ -56,7 +56,9 @@ pub fn now_iso8601() -> String {
     // We don't pull `chrono` for one timestamp. Use SystemTime and
     // do the math by hand. Format: 2026-05-14T22:11:30Z.
     let now = std::time::SystemTime::now();
-    let dur = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let dur = now
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
     let secs = dur.as_secs();
     let (year, month, day, hour, minute, second) = unix_to_ymdhms(secs);
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")

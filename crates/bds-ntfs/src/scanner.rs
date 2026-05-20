@@ -17,10 +17,10 @@ use crate::attr::{
 };
 use crate::boot::{self, BootSector};
 use crate::error::NtfsError;
-use crate::ffi::{UsnJournalState, VolumeHandle, is_elevated, is_ntfs, query_usn_journal, volume_serial};
-use crate::mft::{
-    DataRun, RECORD_IS_DIRECTORY, apply_fixup, parse_data_runs, parse_header,
+use crate::ffi::{
+    UsnJournalState, VolumeHandle, is_elevated, is_ntfs, query_usn_journal, volume_serial,
 };
+use crate::mft::{DataRun, RECORD_IS_DIRECTORY, apply_fixup, parse_data_runs, parse_header};
 use bds_types::{NO_PARENT, RawEntry, RawScan, ScanProgress, ScannerBackend};
 use crossbeam_channel::Sender;
 use std::collections::{HashMap, VecDeque};
@@ -199,10 +199,7 @@ impl MftReader {
 /// Returns `NtfsError::AccessDenied` if not elevated, `NotNtfs` if
 /// the volume isn't NTFS. Callers (the orchestrator in `bds-scan`)
 /// fall back to the walker on either.
-pub fn scan_volume_root(
-    root: &Path,
-    opts: ScanOptions,
-) -> Result<ScanVolumeOutcome, NtfsError> {
+pub fn scan_volume_root(root: &Path, opts: ScanOptions) -> Result<ScanVolumeOutcome, NtfsError> {
     let drive_letter = volume_drive_letter(root)?;
     if !is_ntfs(drive_letter) {
         return Err(NtfsError::NotNtfs(root.to_path_buf()));
@@ -235,8 +232,7 @@ pub fn scan_volume_root(
     //    the run list through so we can do targeted re-reads when a
     //    record carries $ATTRIBUTE_LIST and we need the real $DATA size
     //    from an extension record.
-    let parsed =
-        parse_all_records(&vol, &bs, &mft_runs, opts.chunk_bytes, opts.progress)?;
+    let parsed = parse_all_records(&vol, &bs, &mft_runs, opts.chunk_bytes, opts.progress)?;
 
     // 4. Build the final RawEntry vector.
     let entries = build_entries(parsed, root.to_path_buf());
@@ -276,7 +272,12 @@ fn read_mft_data_runs(vol: &VolumeHandle, bs: &BootSector) -> Result<Vec<DataRun
     if !header.signature_ok {
         return Err(NtfsError::Malformed("MFT record 0 has no FILE signature"));
     }
-    apply_fixup(&mut record0, header.usa_offset, header.usa_count, bs.bytes_per_sector)?;
+    apply_fixup(
+        &mut record0,
+        header.usa_offset,
+        header.usa_count,
+        bs.bytes_per_sector,
+    )?;
 
     // Find the $DATA attribute, which must be non-resident for record 0
     // (the MFT can be tens of GiB).
@@ -365,14 +366,7 @@ fn parse_all_records(
             let before = out.len();
             for i in (0..usable).step_by(record_size) {
                 let record_buf = &mut buf[i..i + record_size];
-                process_record(
-                    record_buf,
-                    bs,
-                    runs,
-                    vol,
-                    absolute_record_index,
-                    &mut out,
-                );
+                process_record(record_buf, bs, runs, vol, absolute_record_index, &mut out);
                 absolute_record_index += 1;
             }
             // Aggregate this chunk's additions in one go — cheaper than
@@ -478,8 +472,7 @@ fn process_record(
     //      is empty and there's nothing better to report).
     let trace = std::env::var_os("BDS_NTFS_TRACE").is_some();
     let has_alist = trace
-        && crate::attr::find_attribute_list_attr(record, header.first_attribute_offset)
-            .is_some();
+        && crate::attr::find_attribute_list_attr(record, header.first_attribute_offset).is_some();
     let (size, allocated, source) = if is_dir {
         (0u64, 0u64, "dir")
     } else {
@@ -487,13 +480,9 @@ fn process_record(
 
         if let Some(d) = base_data.as_ref().filter(|d| d.real_size > 0) {
             (d.real_size, d.allocated_size.max(d.real_size), "base")
-        } else if let Some(sa) = read_size_from_extension(
-            record,
-            header.first_attribute_offset,
-            bs,
-            mft_runs,
-            vol,
-        ) {
+        } else if let Some(sa) =
+            read_size_from_extension(record, header.first_attribute_offset, bs, mft_runs, vol)
+        {
             (sa.0, sa.1, "ext")
         } else if fname.real_size_hint > 0 {
             let s = fname.real_size_hint;
@@ -506,12 +495,9 @@ fn process_record(
         }
     };
     if trace && has_alist && !is_dir {
-        let alist_attr = crate::attr::find_attribute_list_attr(
-            record,
-            header.first_attribute_offset,
-        );
-        let alist_resident =
-            alist_attr.is_some_and(|b| b.get(8).copied() == Some(0));
+        let alist_attr =
+            crate::attr::find_attribute_list_attr(record, header.first_attribute_offset);
+        let alist_resident = alist_attr.is_some_and(|b| b.get(8).copied() == Some(0));
         let entries = read_attribute_list(record, header.first_attribute_offset, bs, vol);
         eprintln!(
             "TRACE frn={} name={:?} size={} source={} alist_resident={} entries={}",
@@ -640,7 +626,6 @@ fn sector_aligned_read_len(want: usize, run_bytes: usize, sector: usize) -> usiz
     want.next_multiple_of(sector).min(run_bytes)
 }
 
-
 /// If this record has an `$ATTRIBUTE_LIST` and the unnamed `$DATA`
 /// lives in one of its extension records, fetch that record and
 /// parse the real size out of it. Returns `(real_size, allocated)`.
@@ -665,9 +650,7 @@ fn read_size_from_extension(
     // zero bytes.
     let head = entries
         .iter()
-        .find(|e| {
-            e.type_code == ATTR_DATA && e.starting_vcn == 0 && e.name_length == 0
-        })?;
+        .find(|e| e.type_code == ATTR_DATA && e.starting_vcn == 0 && e.name_length == 0)?;
 
     let offset = byte_offset_of_record(
         head.extension_frn,
@@ -698,8 +681,7 @@ fn read_size_from_extension(
 /// to the walker's output.
 fn build_entries(records: Vec<ParseResult>, root_path: PathBuf) -> Vec<RawEntry> {
     // parent FRN → record indices
-    let mut children_of: HashMap<u64, Vec<usize>> =
-        HashMap::with_capacity(records.len() / 4 + 16);
+    let mut children_of: HashMap<u64, Vec<usize>> = HashMap::with_capacity(records.len() / 4 + 16);
     for (i, r) in records.iter().enumerate() {
         if r.frn == r.parent_frn {
             // Self-reference (root); don't add a self-edge.
@@ -728,7 +710,9 @@ fn build_entries(records: Vec<ParseResult>, root_path: PathBuf) -> Vec<RawEntry>
     queue.push_back(ROOT_FRN);
 
     while let Some(parent_frn) = queue.pop_front() {
-        let parent_idx = *frn_to_entry.get(&parent_frn).expect("parent must be queued");
+        let parent_idx = *frn_to_entry
+            .get(&parent_frn)
+            .expect("parent must be queued");
         let Some(child_indices) = children_of.get(&parent_frn) else {
             continue;
         };
@@ -796,4 +780,3 @@ mod tests {
         assert_eq!(sector_aligned_read_len(4097, 16_384, 4096), 8192);
     }
 }
-

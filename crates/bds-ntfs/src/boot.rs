@@ -55,7 +55,9 @@ pub fn parse(buf: &[u8]) -> Result<BootSector, NtfsError> {
     } else {
         let shift = (-cpmr) as u32;
         if shift >= 32 {
-            return Err(NtfsError::Malformed("bytes-per-mft-record shift out of range"));
+            return Err(NtfsError::Malformed(
+                "bytes-per-mft-record shift out of range",
+            ));
         }
         1u32 << shift
     };

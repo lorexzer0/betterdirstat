@@ -71,12 +71,7 @@ impl Default for LayoutOpts {
 
 /// Compute a squarified treemap for `root`'s subtree, laid out inside
 /// `rect`.
-pub fn squarify(
-    result: &ScanResult,
-    root: NodeId,
-    rect: Rect,
-    opts: &LayoutOpts,
-) -> Vec<Tile> {
+pub fn squarify(result: &ScanResult, root: NodeId, rect: Rect, opts: &LayoutOpts) -> Vec<Tile> {
     let mut out = Vec::with_capacity(64);
     if rect.w <= 0.0 || rect.h <= 0.0 {
         return out;
@@ -129,8 +124,7 @@ fn recurse(
         return;
     }
     let scale = inner.area() / total_weight;
-    let scaled: Vec<(NodeId, f32)> =
-        kids.iter().map(|&(id, w)| (id, w * scale)).collect();
+    let scaled: Vec<(NodeId, f32)> = kids.iter().map(|&(id, w)| (id, w * scale)).collect();
 
     let placements = layout_squarified(&scaled, inner);
 

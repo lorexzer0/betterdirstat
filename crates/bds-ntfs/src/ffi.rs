@@ -17,16 +17,14 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
-use windows::Win32::Security::{
-    GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
-};
+use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::FileSystem::{
     CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_SEQUENTIAL_SCAN, FILE_GENERIC_READ,
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetVolumeInformationW, OPEN_EXISTING,
     ReadFile, SetFilePointerEx,
 };
-use windows::Win32::System::Ioctl::{FSCTL_QUERY_USN_JOURNAL, USN_JOURNAL_DATA_V0};
 use windows::Win32::System::IO::DeviceIoControl;
+use windows::Win32::System::Ioctl::{FSCTL_QUERY_USN_JOURNAL, USN_JOURNAL_DATA_V0};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::core::PCWSTR;
 
@@ -126,14 +124,7 @@ impl VolumeHandle {
         let mut bytes_read: u32 = 0;
         // SAFETY: handle is valid. buf has a known length matching the
         // size we pass. bytes_read is a valid out-pointer.
-        let ok = unsafe {
-            ReadFile(
-                self.handle,
-                Some(buf),
-                Some(&mut bytes_read),
-                None,
-            )
-        };
+        let ok = unsafe { ReadFile(self.handle, Some(buf), Some(&mut bytes_read), None) };
         if ok.is_err() {
             return Err(NtfsError::Io {
                 volume: self.volume_path.clone(),
@@ -288,7 +279,10 @@ pub fn is_ntfs(drive_letter: char) -> bool {
     if ok.is_err() {
         return false;
     }
-    let len = fs_name.iter().position(|&c| c == 0).unwrap_or(fs_name.len());
+    let len = fs_name
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(fs_name.len());
     let fs = String::from_utf16_lossy(&fs_name[..len]);
     fs.eq_ignore_ascii_case("NTFS")
 }

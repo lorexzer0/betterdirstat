@@ -83,12 +83,8 @@ pub fn build(scan: RawScan, mut is_protected: impl FnMut(&Path) -> bool) -> Scan
         let size = nodes[i].size_bytes;
         let alloc = nodes[i].allocated_bytes;
         let parent_idx = nodes[i].parent.index();
-        nodes[parent_idx].size_bytes = nodes[parent_idx]
-            .size_bytes
-            .saturating_add(size);
-        nodes[parent_idx].allocated_bytes = nodes[parent_idx]
-            .allocated_bytes
-            .saturating_add(alloc);
+        nodes[parent_idx].size_bytes = nodes[parent_idx].size_bytes.saturating_add(size);
+        nodes[parent_idx].allocated_bytes = nodes[parent_idx].allocated_bytes.saturating_add(alloc);
     }
 
     // Pass 4 — protected-prefix tagging with inheritance.
@@ -269,7 +265,10 @@ mod tests {
     #[test]
     fn child_iter_yields_all_root_children() {
         let r = build(make_walk_output(), no_protect);
-        let names: Vec<_> = r.children(r.root_id()).map(|(_, n)| n.name.as_ref()).collect();
+        let names: Vec<_> = r
+            .children(r.root_id())
+            .map(|(_, n)| n.name.as_ref())
+            .collect();
         assert_eq!(names.len(), 2);
         assert!(names.contains(&"a.txt"));
         assert!(names.contains(&"sub"));
@@ -311,9 +310,7 @@ mod tests {
     #[test]
     fn protected_inherits_to_descendants() {
         // Mark only the `sub` dir; its children must inherit.
-        let r = build(make_walk_output(), |p| {
-            p == Path::new(r"C:\test\sub")
-        });
+        let r = build(make_walk_output(), |p| p == Path::new(r"C:\test\sub"));
         assert!(!r.nodes[0].is_protected(), "root should not be protected");
         assert!(!r.nodes[1].is_protected(), "a.txt should not be protected");
         assert!(r.nodes[2].is_protected(), "sub should be protected");

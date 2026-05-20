@@ -119,16 +119,14 @@ pub fn write_cache(
         // forward seek-past behavior in readers.
         let meta_bytes = bincode::serde::encode_to_vec(metadata, bincode::config::standard())
             .map_err(CacheError::MetadataEncode)?;
-        let meta_len = u32::try_from(meta_bytes.len()).map_err(|_| {
-            CacheError::Io(std::io::Error::other("cache metadata too large"))
-        })?;
+        let meta_len = u32::try_from(meta_bytes.len())
+            .map_err(|_| CacheError::Io(std::io::Error::other("cache metadata too large")))?;
         w.write_all(&meta_len.to_le_bytes())?;
         w.write_all(&meta_bytes)?;
 
         // zstd frame containing bincode-encoded RawScan.
-        let body =
-            bincode::serde::encode_to_vec(scan, bincode::config::standard())
-                .map_err(CacheError::BodyEncode)?;
+        let body = bincode::serde::encode_to_vec(scan, bincode::config::standard())
+            .map_err(CacheError::BodyEncode)?;
         let mut enc = zstd::stream::Encoder::new(&mut w, ZSTD_LEVEL)?;
         enc.write_all(&body)?;
         enc.finish()?;
@@ -177,11 +175,9 @@ pub fn read_cache(path: &Path) -> Result<Option<(RawScan, CacheMetadata)>, Cache
     let mut dec = zstd::stream::Decoder::new(r)?;
     let mut body = Vec::new();
     dec.read_to_end(&mut body)?;
-    let (scan, _) = bincode::serde::decode_from_slice::<RawScan, _>(
-        &body,
-        bincode::config::standard(),
-    )
-    .map_err(CacheError::BodyDecode)?;
+    let (scan, _) =
+        bincode::serde::decode_from_slice::<RawScan, _>(&body, bincode::config::standard())
+            .map_err(CacheError::BodyDecode)?;
 
     Ok(Some((scan, metadata)))
 }
@@ -287,10 +283,7 @@ mod tests {
 
     #[test]
     fn bad_magic_rejected() {
-        let path = std::env::temp_dir().join(format!(
-            "bdscache_bad_{}.bds",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("bdscache_bad_{}.bds", std::process::id()));
         fs::write(&path, b"NOTACACHE........").unwrap();
         match read_cache(&path) {
             Err(CacheError::BadMagic) => {}

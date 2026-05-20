@@ -155,8 +155,7 @@ pub fn read_journal_range(
                 vol.handle,
                 FSCTL_READ_USN_JOURNAL,
                 Some(std::ptr::from_ref::<READ_USN_JOURNAL_DATA_V0>(&input).cast::<c_void>()),
-                u32::try_from(std::mem::size_of::<READ_USN_JOURNAL_DATA_V0>())
-                    .unwrap_or(0),
+                u32::try_from(std::mem::size_of::<READ_USN_JOURNAL_DATA_V0>()).unwrap_or(0),
                 Some(buf.as_mut_ptr().cast::<c_void>()),
                 u32::try_from(buf.len()).unwrap_or(u32::MAX),
                 Some(&mut returned),
@@ -204,12 +203,7 @@ pub fn read_journal_range(
 mod tests {
     use super::*;
 
-    fn make_v2_record(
-        frn: u64,
-        parent: u64,
-        reason: u32,
-        name: &str,
-    ) -> Vec<u8> {
+    fn make_v2_record(frn: u64, parent: u64, reason: u32, name: &str) -> Vec<u8> {
         let utf16: Vec<u16> = name.encode_utf16().collect();
         let name_bytes = utf16.len() * 2;
         let file_name_offset: usize = 60;
@@ -222,10 +216,8 @@ mod tests {
         rec[16..24].copy_from_slice(&parent.to_le_bytes());
         rec[24..32].copy_from_slice(&0u64.to_le_bytes()); // usn
         rec[40..44].copy_from_slice(&reason.to_le_bytes());
-        rec[56..58]
-            .copy_from_slice(&u16::try_from(name_bytes).unwrap().to_le_bytes());
-        rec[58..60]
-            .copy_from_slice(&u16::try_from(file_name_offset).unwrap().to_le_bytes());
+        rec[56..58].copy_from_slice(&u16::try_from(name_bytes).unwrap().to_le_bytes());
+        rec[58..60].copy_from_slice(&u16::try_from(file_name_offset).unwrap().to_le_bytes());
         for (i, ch) in utf16.iter().enumerate() {
             let pos = file_name_offset + i * 2;
             rec[pos..pos + 2].copy_from_slice(&ch.to_le_bytes());

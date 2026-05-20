@@ -104,10 +104,7 @@ pub fn scan(root: &Path) -> Result<ScanResult, ScanError> {
 }
 
 /// Scan with a caller-supplied protected-prefix policy (test-friendly).
-pub fn scan_with_policy(
-    root: &Path,
-    policy: &ProtectedPolicy,
-) -> Result<ScanResult, ScanError> {
+pub fn scan_with_policy(root: &Path, policy: &ProtectedPolicy) -> Result<ScanResult, ScanError> {
     scan_with(root, policy, &ScanOptions::default()).map(|(r, _)| r)
 }
 

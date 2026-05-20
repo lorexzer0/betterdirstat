@@ -54,11 +54,7 @@ const DEFAULT_VOLUME_ROOT_NAMES: &[&str] = &[
 ];
 
 /// Path components that are protected wherever they appear.
-const DEFAULT_BLOCKED_COMPONENTS: &[&str] = &[
-    "windowsapps",
-    "wpsystem",
-    "config.msi",
-];
+const DEFAULT_BLOCKED_COMPONENTS: &[&str] = &["windowsapps", "wpsystem", "config.msi"];
 
 /// Env vars that resolve to protected directory prefixes.
 const PROTECTED_DIR_ENV_VARS: &[&str] = &[
@@ -302,7 +298,10 @@ mod tests {
     #[test]
     fn normalize_strips_extended_prefix() {
         assert_eq!(normalize_path(r"\\?\C:\Windows"), r"c:\windows");
-        assert_eq!(normalize_path(r"\\?\UNC\server\share\dir"), r"\\server\share\dir");
+        assert_eq!(
+            normalize_path(r"\\?\UNC\server\share\dir"),
+            r"\\server\share\dir"
+        );
     }
 
     #[test]

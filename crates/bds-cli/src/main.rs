@@ -22,7 +22,11 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 #[derive(Parser, Debug)]
-#[command(name = "bds", version, about = "BetterDirStat — fast, safe disk-usage scanner")]
+#[command(
+    name = "bds",
+    version,
+    about = "BetterDirStat — fast, safe disk-usage scanner"
+)]
 struct Cli {
     /// Force a scanner backend. Default `auto` uses MFT on NTFS volume
     /// roots when elevated, else the walker.
@@ -119,9 +123,7 @@ fn main() -> Result<()> {
             top,
             top_files,
         } => cmd_scan(&path, backend, cache, delta, top, top_files),
-        Cmd::Bloat { path, per_category } => {
-            cmd_bloat(&path, backend, cache, delta, per_category)
-        }
+        Cmd::Bloat { path, per_category } => cmd_bloat(&path, backend, cache, delta, per_category),
         Cmd::Treemap {
             path,
             width,
@@ -270,7 +272,10 @@ fn run_scan(
 fn print_summary(result: &ScanResult, total_files: usize, dirs_under_root: usize) {
     println!();
     println!("root:     {}", result.root_path.display());
-    println!("size:     {}", format_size(result.root().size_bytes, BINARY));
+    println!(
+        "size:     {}",
+        format_size(result.root().size_bytes, BINARY)
+    );
     println!("files:    {total_files}");
     println!("dirs:     {dirs_under_root}");
     println!(
