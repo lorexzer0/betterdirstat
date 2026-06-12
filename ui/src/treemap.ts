@@ -117,15 +117,15 @@ export class Treemap {
       this.drawHatching(rect);
     }
 
-    if (rect.w > 60 && rect.h > 18) {
+    if (rect.w > 64 && rect.h > 20) {
       ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
-      ctx.font = "11px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto";
+      ctx.font = "12px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto";
       ctx.textBaseline = "top";
-      const label = clipLabel(ctx, t.name, rect.w - 8);
-      ctx.fillText(label, rect.x + 4, rect.y + 4);
-      if (rect.h > 36) {
+      const label = clipLabel(ctx, t.name, rect.w - 12);
+      ctx.fillText(label, rect.x + 6, rect.y + 6);
+      if (rect.h > 40) {
         ctx.fillStyle = "rgba(248, 250, 252, 0.6)";
-        ctx.fillText(formatBytes(t.size_bytes), rect.x + 4, rect.y + 18);
+        ctx.fillText(formatBytes(t.size_bytes), rect.x + 6, rect.y + 22);
       }
     }
   }
@@ -153,7 +153,7 @@ export class Treemap {
     const { ctx } = this;
     const { rect } = t;
     ctx.lineWidth = 2;
-    ctx.strokeStyle = "rgba(56, 189, 248, 0.95)";
+    ctx.strokeStyle = "rgba(52, 211, 153, 0.95)";
     ctx.strokeRect(rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2);
   }
 
@@ -211,18 +211,18 @@ export class Treemap {
 
 function tileColor(t: Tile): string {
   if (t.is_protected) return "#4c1d24";
-  // Color by depth: cool palette ascending.
+  // Color by depth: green palette ascending.
   const palette = [
-    "#0c4a6e", // root
-    "#075985",
-    "#0369a1",
-    "#0284c7",
-    "#0ea5e9",
-    "#38bdf8",
-    "#7dd3fc",
-    "#bae6fd",
+    "#064e3b", // root
+    "#065f46",
+    "#047857",
+    "#059669",
+    "#10b981",
+    "#34d399",
+    "#6ee7b7",
+    "#a7f3d0",
   ];
-  return palette[Math.min(t.depth, palette.length - 1)] ?? "#0c4a6e";
+  return palette[Math.min(t.depth, palette.length - 1)] ?? "#064e3b";
 }
 
 function clipLabel(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
