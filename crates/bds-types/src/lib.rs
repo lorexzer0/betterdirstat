@@ -302,6 +302,7 @@ mod tests {
 
     // ---- NodeId ----------------------------------------------------------
 
+    // `is_none` is true only for the NONE sentinel, false for real indices.
     #[test]
     fn node_id_sentinel() {
         assert!(NodeId::NONE.is_none());
@@ -309,6 +310,7 @@ mod tests {
         assert!(!NodeId(1).is_none());
     }
 
+    // The NONE sentinel is exactly u32::MAX, and the value just below it isn't.
     #[test]
     fn node_id_none_is_u32_max() {
         assert_eq!(NodeId::NONE, NodeId(u32::MAX));
@@ -316,6 +318,7 @@ mod tests {
         assert!(!NodeId(u32::MAX - 1).is_none());
     }
 
+    // `index()` returns the inner u32 widened to usize, unchanged.
     #[test]
     fn node_id_index_matches_inner() {
         assert_eq!(NodeId(0).index(), 0);
@@ -323,6 +326,7 @@ mod tests {
         assert_eq!(NodeId::NONE.index(), u32::MAX as usize);
     }
 
+    // NodeIds order by their inner integer, so they sort ascending.
     #[test]
     fn node_id_ordering() {
         assert!(NodeId(0) < NodeId(1));
@@ -332,6 +336,7 @@ mod tests {
         assert_eq!(ids, [NodeId(0), NodeId(1), NodeId(2), NodeId(3)]);
     }
 
+    // A NodeId serializes/deserializes as a bare integer, not a wrapper object.
     #[test]
     fn node_id_serde_is_transparent() {
         // `#[serde(transparent)]` means a NodeId serializes as a bare integer.
@@ -344,6 +349,7 @@ mod tests {
 
     // ---- FileFlags -------------------------------------------------------
 
+    // The derived Default yields no flags set (an empty bitset).
     #[test]
     fn flags_default_empty() {
         let f = FileFlags::default();
@@ -353,6 +359,7 @@ mod tests {
         assert_eq!(f.bits(), 0);
     }
 
+    // Each flag occupies its own unique bit, so none can be confused for another.
     #[test]
     fn flags_distinct_bits() {
         let all = [
@@ -375,6 +382,7 @@ mod tests {
         assert_eq!(seen.count_ones() as usize, all.len());
     }
 
+    // `contains` reports the set flags in a combination and rejects unset ones.
     #[test]
     fn flags_combination_contains() {
         let f = FileFlags::IS_DIR | FileFlags::IS_PROTECTED;
@@ -384,6 +392,7 @@ mod tests {
         assert!(f.contains(FileFlags::IS_DIR | FileFlags::IS_PROTECTED));
     }
 
+    // A flag set survives a serialize/deserialize round-trip unchanged.
     #[test]
     fn flags_serde_round_trip() {
         let f = FileFlags::IS_DIR | FileFlags::IS_SYSTEM;
@@ -394,6 +403,7 @@ mod tests {
 
     // ---- FileNode accessors ---------------------------------------------
 
+    // The is_dir/is_protected/is_reparse helpers each read only their own flag.
     #[test]
     fn file_node_flag_accessors() {
         let dir = node("d", NodeId::NONE, FileFlags::IS_DIR);
@@ -417,6 +427,7 @@ mod tests {
 
     // ---- constants -------------------------------------------------------
 
+    // The RawEntry NO_PARENT sentinel is the same value as NodeId::NONE.
     #[test]
     fn no_parent_sentinel_matches_node_id_none() {
         assert_eq!(NO_PARENT, u32::MAX);
@@ -452,6 +463,7 @@ mod tests {
         }
     }
 
+    // `root_id`/`root` point at node 0, the canonical arena root.
     #[test]
     fn scan_result_root_helpers() {
         let r = sample_result(PathBuf::from("root"));
@@ -460,6 +472,7 @@ mod tests {
         assert_eq!(&*r.root().name, "");
     }
 
+    // `get` returns the node for a valid id and None for out-of-range/sentinel ids.
     #[test]
     fn scan_result_get_bounds() {
         let r = sample_result(PathBuf::from("root"));
@@ -468,6 +481,7 @@ mod tests {
         assert!(r.get(NodeId::NONE).is_none());
     }
 
+    // Iterating children of a leaf or a missing/sentinel parent yields nothing.
     #[test]
     fn child_iter_empty() {
         let r = sample_result(PathBuf::from("root"));
@@ -478,6 +492,7 @@ mod tests {
         assert!(r.children(NodeId(99)).next().is_none());
     }
 
+    // `children` follows the first_child → next_sibling chain in order.
     #[test]
     fn child_iter_walks_sibling_list() {
         let r = sample_result(PathBuf::from("root"));
@@ -494,6 +509,7 @@ mod tests {
         assert_eq!(grandkids, vec![NodeId(3)]);
     }
 
+    // `path_of` on the root id returns the scan root path verbatim.
     #[test]
     fn path_of_root_returns_root_path() {
         let base = PathBuf::from("root");
@@ -501,6 +517,7 @@ mod tests {
         assert_eq!(r.path_of(r.root_id()), base);
     }
 
+    // `path_of` rebuilds a node's full path by walking parents to the root.
     #[test]
     fn path_of_nested_nodes() {
         let base = PathBuf::from("root");
@@ -518,6 +535,7 @@ mod tests {
 
     // ---- misc round-trips ------------------------------------------------
 
+    // Each ScannerBackend variant survives a serialize/deserialize round-trip.
     #[test]
     fn scanner_backend_serde_round_trip() {
         for b in [ScannerBackend::Walker, ScannerBackend::Mft] {
@@ -527,6 +545,7 @@ mod tests {
         }
     }
 
+    // A default ScanProgress starts with zeroed counters and no current path.
     #[test]
     fn scan_progress_default_is_zeroed() {
         let p = ScanProgress::default();
@@ -536,6 +555,7 @@ mod tests {
         assert!(p.current_path.is_none());
     }
 
+    // A RawEntry with no `frn` field deserializes with frn defaulted to 0.
     #[test]
     fn raw_entry_frn_defaults_when_absent() {
         // `frn` is `#[serde(default)]` so caches written before the field
@@ -554,6 +574,7 @@ mod tests {
         assert_eq!(e.name, "root");
     }
 
+    // ScanError Display messages embed the offending path.
     #[test]
     fn scan_error_messages() {
         let nf = ScanError::PathNotFound(PathBuf::from("nope"));
