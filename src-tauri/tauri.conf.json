@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "BetterDirStat",
+  "productName": "DirScope",
   "version": "0.1.0",
   "identifier": "com.lorexzer0.betterdirstat",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "BetterDirStat",
+        "title": "DirScope",
         "width": 1400,
         "height": 900,
         "minWidth": 800,
@@ -37,6 +37,6 @@
     ],
     "category": "Utility",
     "shortDescription": "Fast, safe disk-usage analyzer",
-    "longDescription": "BetterDirStat is a fast, safe Windows disk-usage analyzer that uses MFT scanning on NTFS volumes and a strict read-only model. The delete subsystem (planned) refuses to touch system-owned paths."
+    "longDescription": "DirScope is a fast, safe Windows disk-usage analyzer that uses MFT scanning on NTFS volumes and a strict read-only model. The delete subsystem (planned) refuses to touch system-owned paths."
   }
 }

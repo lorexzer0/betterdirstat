@@ -1,4 +1,4 @@
-# BetterDirStat
+# DirScope
 
 A fast, safe, modern Windows disk-usage analyzer. Open-source replacement for
 WinDirStat.
@@ -9,7 +9,7 @@ WinDirStat.
 
 ## Mission
 
-WinDirStat works but is slow, ugly, and old. BetterDirStat aims to be the tool
+WinDirStat works but is slow, ugly, and old. DirScope aims to be the tool
 you actually *want* to open when your C: drive is full:
 
 - **Fast.** Reads the NTFS MFT directly when run elevated — a full disk in
@@ -29,8 +29,8 @@ you actually *want* to open when your C: drive is full:
 
 Grab the latest [release](../../releases) and run either:
 
-- `BetterDirStat_x64-setup.exe` (NSIS installer)
-- `BetterDirStat_x64_en-US.msi` (MSI installer)
+- `DirScope_x64-setup.exe` (NSIS installer)
+- `DirScope_x64_en-US.msi` (MSI installer)
 - or just the portable `betterdirstat.exe`
 
 For the fast MFT backend, launch elevated. The app shows a "Restart as admin"
