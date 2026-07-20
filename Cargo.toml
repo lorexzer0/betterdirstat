@@ -40,6 +40,7 @@ bds-bloat = { path = "crates/bds-bloat" }
 bds-ntfs = { path = "crates/bds-ntfs" }
 bds-cache = { path = "crates/bds-cache" }
 bds-delete = { path = "crates/bds-delete" }
+bds-cli = { path = "crates/bds-cli" }
 
 bitflags = { version = "2.6", features = ["serde"] }
 rayon = "1.10"

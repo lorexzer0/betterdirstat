@@ -249,6 +249,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bds-bloat",
+ "bds-cli",
  "bds-delete",
  "bds-ntfs",
  "bds-scan",
