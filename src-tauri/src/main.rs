@@ -402,7 +402,49 @@ fn get_bloat(state: tauri::State<'_, AppState>) -> Result<BloatReport, String> {
     Ok(bds_bloat::detect(&result))
 }
 
+/// Headless entry point: run the shared [`bds_cli`] driver and exit the
+/// process with its status. Never returns to the GUI path.
+fn run_cli() -> ! {
+    attach_console();
+    let code = match bds_cli::run() {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            1
+        }
+    };
+    std::process::exit(code);
+}
+
+/// Reattach to the parent terminal's console on Windows.
+///
+/// The release build is compiled for the `windows` subsystem (no console),
+/// so a process launched from a terminal starts detached and its stdout
+/// would go nowhere. Reattaching before we print makes CLI output — and
+/// clap's `--help` — visible when the user runs the exe from a shell.
+#[cfg(windows)]
+fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: AttachConsole takes only a process id and has no
+    // memory-safety preconditions. Failure (already attached, or launched
+    // without a parent console) is expected and deliberately ignored.
+    unsafe {
+        let _ = AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
+
 fn main() {
+    // Launched with arguments -> run headless like the `bds` CLI
+    // (scan/bloat/treemap, plus `--help`/`--version`) and exit without
+    // ever opening a window. A bare launch (double-click, no args) falls
+    // through to the desktop shell below.
+    if std::env::args_os().count() > 1 {
+        run_cli();
+    }
+
     tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
