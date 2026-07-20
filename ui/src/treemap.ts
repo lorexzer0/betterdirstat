@@ -248,5 +248,13 @@ export function formatBytes(n: number): string {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(v < 10 ? 2 : v < 100 ? 1 : 0)} ${units[i]}`;
+  const digits = (x: number) => (x < 10 ? 2 : x < 100 ? 1 : 0);
+  // Rounding to `digits` can itself carry a value up to the next unit's
+  // threshold (e.g. 1048575 B is 1023.999... KiB, which rounds to "1024
+  // KiB" instead of bumping to "1.00 MiB"). Re-check after rounding.
+  if (Number(v.toFixed(digits(v))) >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  return `${v.toFixed(digits(v))} ${units[i]}`;
 }

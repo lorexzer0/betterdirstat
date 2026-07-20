@@ -9,6 +9,7 @@
 //! Will likely stay around as a dev tool even after the GUI ships.
 
 #![allow(clippy::cast_possible_truncation)] // u32 node indices are intentional
+#![allow(clippy::cast_precision_loss)] // display formatting, not a precise value
 
 use anyhow::Result;
 use bds_bloat::{BloatReport, detect};
@@ -16,10 +17,83 @@ use bds_scan::{BackendChoice, CacheMode, DeltaMode, ProtectedPolicy, ScanOptions
 use bds_tree::layout::{LayoutOpts, Rect, Tile, squarify};
 use bds_types::{FileNode, NodeId, ScanProgress, ScanResult};
 use clap::{Parser, Subcommand, ValueEnum};
-use humansize::{BINARY, format_size};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
+
+/// Formats `bytes` as a binary-prefixed size (KiB, MiB, ...).
+///
+/// Hand-rolled instead of pulling in `humansize`: that crate picks the
+/// unit before rounding, so a value like `2^20 - 1` bytes renders as
+/// "1024.00 KiB" instead of bumping up to "1.00 MiB". We pick the unit,
+/// then re-check after rounding and bump once more if needed.
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["KiB", "MiB", "GiB", "TiB", "PiB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0usize;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    let digits = |v: f64| match v {
+        v if v < 10.0 => 2,
+        v if v < 100.0 => 1,
+        _ => 0,
+    };
+    let round_to = |v: f64, d: usize| {
+        let scale = match d {
+            2 => 100.0,
+            1 => 10.0,
+            _ => 1.0,
+        };
+        (v * scale).round() / scale
+    };
+    let mut d = digits(value);
+    if round_to(value, d) >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+        d = digits(value);
+    }
+    format!("{:.*} {}", d, value, UNITS[unit])
+}
+
+#[cfg(test)]
+mod format_size_tests {
+    use super::format_size;
+
+    // Bytes-scale values print as a bare integer with a " B" suffix.
+    #[test]
+    fn sub_kib_is_bytes() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(1023), "1023 B");
+    }
+
+    // A value one byte below a power-of-1024 boundary must round up into
+    // the next unit, not display e.g. "1024.00 KiB".
+    #[test]
+    fn rounds_up_across_unit_boundary() {
+        assert_eq!(format_size(1024 * 1024 - 1), "1.00 MiB");
+        assert_eq!(format_size(1024 * 1024 * 1024 - 1), "1.00 GiB");
+    }
+
+    // Precision tapers as the value grows within a unit: 2 decimals under
+    // 10, 1 under 100, none at or above 100.
+    #[test]
+    fn precision_tapers_with_magnitude() {
+        assert_eq!(format_size(1536), "1.50 KiB");
+        assert_eq!(format_size(10 * 1024), "10.0 KiB");
+        assert_eq!(format_size(100 * 1024), "100 KiB");
+    }
+
+    // The largest unit (PiB) has nothing further to bump into.
+    #[test]
+    fn top_unit_does_not_overflow() {
+        assert_eq!(format_size(1024u64.pow(5) - 1), "1.00 PiB");
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -223,7 +297,7 @@ fn run_scan(
                 "\r  files={:>9}  dirs={:>7}  {:>12}  ",
                 p.files_seen,
                 p.dirs_seen,
-                format_size(p.bytes_seen, BINARY),
+                format_size(p.bytes_seen),
             );
             let _ = std::io::stderr().flush();
         }
@@ -272,10 +346,7 @@ fn run_scan(
 fn print_summary(result: &ScanResult, total_files: usize, dirs_under_root: usize) {
     println!();
     println!("root:     {}", result.root_path.display());
-    println!(
-        "size:     {}",
-        format_size(result.root().size_bytes, BINARY)
-    );
+    println!("size:     {}", format_size(result.root().size_bytes));
     println!("files:    {total_files}");
     println!("dirs:     {dirs_under_root}");
     println!(
@@ -297,7 +368,7 @@ fn print_top_at_root(result: &ScanResult, limit: usize) {
             i + 1,
             tag(node),
             kind(node),
-            format_size(node.size_bytes, BINARY),
+            format_size(node.size_bytes),
             node.name,
         );
     }
@@ -322,7 +393,7 @@ fn print_top_files(result: &ScanResult, limit: usize) {
             "  {:>3}. {} {:>12}  {}",
             i + 1,
             tag(node),
-            format_size(node.size_bytes, BINARY),
+            format_size(node.size_bytes),
             path.display(),
         );
     }
@@ -331,10 +402,7 @@ fn print_top_files(result: &ScanResult, limit: usize) {
 fn print_bloat_report(result: &ScanResult, report: &BloatReport, per_category: usize) {
     println!();
     println!("root:           {}", result.root_path.display());
-    println!(
-        "total reclaim:  {}",
-        format_size(report.total_bytes, BINARY)
-    );
+    println!("total reclaim:  {}", format_size(report.total_bytes));
     if report.categories.is_empty() {
         println!();
         println!("no bloat categories matched.");
@@ -352,7 +420,7 @@ fn print_bloat_report(result: &ScanResult, report: &BloatReport, per_category: u
             "{} {} — {} ({} matches)",
             lock,
             cat.display_name,
-            format_size(cat.total_bytes, BINARY),
+            format_size(cat.total_bytes),
             cat.matches.len(),
         );
         println!("        {}", cat.description);
@@ -363,7 +431,7 @@ fn print_bloat_report(result: &ScanResult, report: &BloatReport, per_category: u
             println!(
                 "          {:>2}. {:>12}  {}",
                 i + 1,
-                format_size(m.size_bytes, BINARY),
+                format_size(m.size_bytes),
                 m.path.display()
             );
         }
