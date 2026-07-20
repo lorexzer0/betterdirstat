@@ -36,6 +36,22 @@ Grab the latest [release](../../releases) and run either:
 For the fast MFT backend, launch elevated. The app shows a "Restart as admin"
 banner if it can speed things up by re-launching.
 
+## Command-line usage
+
+`betterdirstat.exe` opens the desktop window when launched with no arguments.
+Pass any argument and it runs headless instead — same scanner, no window:
+
+```powershell
+betterdirstat.exe --help                 # list every command and flag
+betterdirstat.exe scan D:\ --top 30       # top entries + summary
+betterdirstat.exe bloat C:\dev            # Bloat Hunter findings
+betterdirstat.exe treemap D:\ --json      # squarified layout as JSON
+```
+
+Global flags (`--backend`, `--no-cache`, `--refresh-cache`, `--no-delta`)
+apply to every subcommand. The standalone `bds` dev binary accepts the exact
+same interface.
+
 ## Build from source
 
 Requirements: Rust 1.94+, Node 20+, pnpm.
